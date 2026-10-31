@@ -20,3 +20,13 @@ We keep this log honestly, as part of the build. Each entry: what Kiro produced,
 - **Fix**: teletext uses page `FF` as "no page"; absent links are written `8FF` (VERIFY against ETSI §9.4.2 / X/27 null link).
 - Also: `fastextLinks()` accepted plain JS objects without `present` and silently dropped them. Agents will send JSON through MCP, so the
   boundary must validate links and reject malformed ones with a reason code.
+
+## 2026-10-31 · pass 2 · screen model
+- Pass 2 by Kiro: absent links now `8FF` (vbit2 cross-check still byte-identical), runtime link validation, `computeScreenModel`.
+  **165 tests green, typecheck clean.**
+- **Bug caught by architect:** a cell in the row below a double-height row is marked `double-bottom` but carries glyph 0x20 and default
+  white colour. It must carry the *same* glyph, colours and flash as the cell above (zvbi copies the top cell into the bottom half);
+  otherwise a renderer draws the top half of every double-height headline and nothing below it. Property tests did not catch it because
+  they only checked that the height tag was present — the property is now "bottom half equals top half except `height`".
+- **Test hygiene:** the P1 property block ran four times (every file that imported its arbitrary also re-registered its `describe`),
+  pushing the suite to 100 s. Arbitraries move to a non-test module.

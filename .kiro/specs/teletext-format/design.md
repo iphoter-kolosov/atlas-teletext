@@ -64,7 +64,7 @@ interface PageAddress {
 }
 ```
 
-`magazine` 8 is valid in the model; the encoder converts it to '0' in the PN field.
+`magazine` 8 is valid in the model; the encoder writes it as '8' in PN/FL fields.
 Validation lives in `makePageAddress(m, p, s): Result<PageAddress, TeletextError>`.
 
 ### `TeletextRow`
@@ -110,7 +110,8 @@ type TeletextErrorCode =
   | 'INVALID_PAGE'
   | 'INVALID_SUBPAGE'
   | 'INVALID_CYCLE_TIME'
-  | 'INVALID_FASTEXT_LINK'
+  | 'INVALID_FASTEXT_LINK'   // fastextLinks() array length ≠ 6
+  | 'FASTEXT_LINK_INVALID'   // an individual link element is malformed
   | 'DECODE_INVALID_PN'
   | 'DECODE_INVALID_OL';
 
@@ -167,8 +168,6 @@ export const ATTR = {
 0x00 (alpha black) and 0x10 (mosaic black) are Level 2.5+ only per teletext-spec.md and are intentionally absent.
 0x0E, 0x0F (double width/size) are Level 2.5+ only and are intentionally absent.
 
-The Set-At / Set-After table will be added once ETSI EN 300 706 §12.2 is verified (see task T-SCR-01).
-
 ---
 
 ## `builder.ts` — `PageBuilder`
@@ -179,6 +178,13 @@ The Set-At / Set-After table will be added once ETSI EN 300 706 §12.2 is verifi
 
 Each row has a cursor (0–40). Operations append to the current cursor position.
 When the cursor would exceed 40, the operation returns `{ ok: false, error: ROW_OVERFLOW }`.
+
+### fastextLinks() validation
+
+`fastextLinks()` accepts `readonly unknown[]` and validates every element at runtime.
+Required shape: exactly `{present: false}` or `{present: true, address: <valid PageAddress>}`.
+Any other shape → `{ ok: false, error: { code: 'FASTEXT_LINK_INVALID', reason: '...' } }`.
+This is intentional: agents submit links as JSON through MCP; the boundary must be strict.
 
 ### Key methods
 
@@ -210,8 +216,8 @@ class PageBuilder {
   // Raw cell — for low-level use only
   rawCell(code: number): Result<this, TeletextError> // 0x00–0x7F
   
-  // Links
-  fastextLinks(links: readonly FastextLink[]): this
+  // Links — validates each element; returns FASTEXT_LINK_INVALID for malformed entries
+  fastextLinks(links: readonly unknown[]): Result<this, TeletextError>
   
   // Page-level metadata
   cycleTime(seconds: number): this
@@ -244,7 +250,9 @@ Algorithm:
 4. Write `RE,` + region as 1-char hex.
 5. Write `CT,` + cycleTime + `,T`.
 6. For each row 0–24: write `OL,` + row index + `,` + encodeRow(cells).
-7. If any Fastext link is present: write `FL,` + six hex values (000 for absent).
+7. If any Fastext link is present: write `FL,` + six hex values.
+   **Absent links are written as `8FF`** (teletext null-link sentinel, magazine 8 page FF).
+   VERIFY against ETSI §9.4.2 / X/27 null-link encoding.
 
 ### `encodeRow(cells: readonly Cell[]): string`
 
@@ -272,6 +280,9 @@ Algorithm:
    - `CT` → parse cycle time and mode; clamp to 1–255.
    - `OL` → decode row (see below) and store.
    - `FL` → parse six comma-separated hex values.
+     `8FF` decodes as absent (null-link sentinel).
+     `000` decodes as absent (legacy format, for compatibility).
+     Any other value: first char = magazine (1–8), next two = page hex.
    - Any other key → skip silently.
 4. Return the list of completed pages.
 
@@ -305,19 +316,43 @@ function computeScreenModel(page: TeletextPage): readonly (readonly CellDisplay[
 // returns 25 rows × 40 cells
 ```
 
-### State machine per row
+### Set-At / Set-After state machine (verified 31.10.2026)
 
-Row state (reset at start of each row per teletext-spec.md):
+Per cell the processing order is:
 
-```
-fg = white, bg = black, flash = false, height = normal,
-mosaicMode = contiguous, holdMosaics = false, isMosaic = false
-lastMosaic = 0x20
-```
+1. **Apply Set-At codes** (take effect on this cell):
+   0x09 steady, 0x0C normal height, 0x18 conceal, 0x19 contiguous mosaics,
+   0x1A separated mosaics, 0x1C black background, 0x1D new background (bg := fg),
+   0x1E hold mosaics.
 
-**NOTE:** The Set-At / Set-After timing for each attribute code is **VERIFIED ONLY AFTER** task T-SCR-01 completes. The implementation must consult the verified table in `attributes.ts`, not assume timing.
+2. **Decide the glyph** for the attribute cell:
+   - If `holdMosaics && isMosaic`: glyph = `lastMosaicGlyph`
+   - Otherwise: glyph = 0x20 (space)
 
-Double-height propagation: after processing all rows, a second pass marks every cell in row r+1 as `height = double-bottom` wherever row r contains any cell with `height = double-top`.
+3. **Apply Set-After codes** (take effect from the next cell onward):
+   0x01–0x07 alpha colour (clears conceal, leaves mosaic mode),
+   0x08 flash, 0x0A end box, 0x0B start box, 0x0D double height,
+   0x11–0x17 mosaic colour (clears conceal, enters mosaic mode),
+   0x1B ESC, 0x1F release mosaics.
+
+Row state reset at the start of each row:
+`fg = white, bg = black, flash = false, height = normal, mosaicMode = contiguous, holdMosaics = false, isMosaic = false, conceal = false, lastMosaicGlyph = 0x20, inBox = false`
+
+### Box rule
+
+START_BOX (0x0B) and END_BOX (0x0A) are Set-After codes that require **two consecutive** occurrences to change the box state. A single occurrence has no effect.
+
+### Double-height rule
+
+After the per-row pass, a second pass handles double-height:
+- Row r (1 ≤ r ≤ 22) with any `double-top` cell → row r+1 cells replaced with `double-bottom`, `glyph=0x20`.
+- Double height on row 0 or rows ≥ 23 is suppressed (height stays `normal`).
+
+### Mosaic mode
+
+In mosaic mode (entered after a mosaic colour Set-After):
+- Codes with bit 0x20 set in ranges 0x20–0x3F, 0x60–0x7F → G1 mosaic sextants (`isMosaic = true`); the code becomes `lastMosaicGlyph`.
+- Codes 0x40–0x5F → blast-through G0 capitals (`isMosaic = false`).
 
 ---
 
@@ -346,7 +381,7 @@ Each property maps to a `fast-check` test in a `*.prop.test.ts` file.
 | P2 | same arbitrary → encode → decode | deep-equal original page |
 | P3 | same arbitrary → encode | every OL line: no byte < 0x20 except 0x1B in valid pair |
 | P4 | `fc.array(fc.tuple(fc.integer(1,8), fc.integer(0,255)))` | valid page addresses only accepted by Fastext setter |
-| P5 | builder ops including doubleHeight() | screen model: row r double-top → row r+1 all double-bottom |
+| P5 | builder ops including doubleHeight() | screen model: row r double-top → row r+1 all double-bottom with glyph=0x20 |
 | P6 | same arbitrary → screenReaderText | no char code < 0x20 in result |
 
 Arbitraries for builder operations will be defined in `builder.prop.test.ts` and imported by the other `*.prop.test.ts` files to keep them consistent.

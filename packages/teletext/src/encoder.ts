@@ -11,7 +11,8 @@
  * - RE,h    — region, 1 hex digit.
  * - CT,n,T  — cycle time (timed mode).
  * - OL,n,text — output row n; control codes 0x00–0x1F encoded as ESC (0x1B) + (code + 0x40).
- * - FL,r,g,y,c,l,i — Fastext links, hex page numbers; absent = 000.
+ * - FL,r,g,y,c,l,i — Fastext links, hex page numbers;
+ *   absent links written as "8FF" (teletext null-link sentinel, magazine 8 page FF).
  */
 
 import type { Cell, FastextLink, TeletextPage } from "./page.js";
@@ -50,12 +51,17 @@ export function encodeRow(cells: readonly Cell[]): string {
 
 /**
  * Format a Fastext link as a 3-char uppercase hex string.
- * Absent links → "000".
+ *
+ * Absent links → "8FF" (the teletext null-link sentinel: magazine 8, page FF).
+ * This is the conventional "no page" value used by teletext systems to signal
+ * that a Fastext key has no destination. VERIFY against ETSI §9.4.2 / X/27
+ * null-link encoding before the renderer is finalised.
+ *
  * Present links: magazine digit + 2-char page hex.
  * Magazine 8 is written as '8' (not '0') per teletext-spec.md.
  */
 function formatLink(link: FastextLink): string {
-  if (!link.present) return "000";
+  if (!link.present) return "8FF";
   const { magazine, page } = link.address;
   const pp = page.toString(16).toUpperCase().padStart(2, "0");
   return `${magazine}${pp}`;

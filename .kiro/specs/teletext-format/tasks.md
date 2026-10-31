@@ -137,6 +137,8 @@ Write tests covering:
 - `cycleTime(300)` clamps to 255.
 - `pageStatus(0x8000)` stores 0x8000.
 - `fastextLinks([...])` with 6 entries stores them; with 5 entries errors.
+- **Second pass addition**: `fastextLinks()` validates each element; a non-`{present:false}` /
+  non-`{present:true,address:…}` object returns `FASTEXT_LINK_INVALID`.
 
 Implement metadata setters and `build()`.
 
@@ -160,7 +162,7 @@ Define and export `fc.Arbitrary<BuilderOp>` for use by other prop tests.
 
 Write tests in `encoder.test.ts`:
 - Magazine 1, page 0x00, subpage 0 → `PN,10000`.
-- Magazine 8, page 0xFF, subpage 5 → `PN,0FF05`.
+- Magazine 8, page 0xFF, subpage 5 → `PN,8FF05`.
 - Default pageStatus → `PS,8000`.
 - cycleTime 10 → `CT,10,T`.
 - Region 0 → `RE,0`.
@@ -190,7 +192,7 @@ Implement `encodeRow()` and the OL loop.
 Write tests:
 - Page with all 6 Fastext links present → `FL,r,g,y,c,l,i` in hex.
 - Page with no links → no FL line.
-- Page with mix of present/absent → absent links emit `000`.
+- Page with mix of present/absent → absent links emit `8FF` (null-link sentinel, not `000`).
 - Property P4: all emitted hex page values are valid (magazine digit 1–8, never '0'; page 00–FF).
 
 Implement the FL line.
@@ -233,7 +235,8 @@ Implement `decodeRow()` and the OL handler.
 
 Write tests:
 - `FL,100,200,300,400,500,100` → 6 parsed links.
-- `FL,000,200,000,400,000,100` → absent links where hex = 000.
+- `FL,8FF,200,8FF,400,8FF,100` → absent links where hex = 8FF (null-link sentinel).
+- `FL,000,200,000,400,000,100` → absent links where hex = 000 (legacy format, also absent).
 
 Implement FL parsing.
 
@@ -250,37 +253,47 @@ Write `encoder.prop.test.ts`:
 
 ---
 
-## T-VERIFY-03 — Verify Set-At / Set-After table against ETSI EN 300 706 §12.2
+## [x] T-VERIFY-03 — Verify Set-At / Set-After table against ETSI EN 300 706 §12.2
 
-Read ETSI EN 300 706 §12.2 and record the Set-At / Set-After timing for every attribute code 0x00–0x1F.
-Add a verified table to `src/attributes.ts` as a comment block and update `.kiro/steering/teletext-spec.md` to remove the `VERIFY` annotation on §12.2.
+**Status: VERIFIED 31.10.2026** against the zvbi Level 1 renderer (`src/teletext.c`). Facts only,
+no code copied (zvbi is GPL). The verified table is embedded in `screen-model.ts` as a header
+comment and referenced in `teletext-spec.md` (VERIFY annotation removed from that section).
+
+Set-At codes   : 0x09 steady, 0x0C normal size, 0x18 conceal, 0x19 contiguous mosaics,
+                 0x1A separated mosaics, 0x1C black background, 0x1D new background, 0x1E hold mosaics.
+Set-After codes: 0x01–0x07 alpha colour, 0x08 flash, 0x0A end box, 0x0B start box,
+                 0x0D double height, 0x11–0x17 mosaic colour, 0x1B ESC, 0x1F release mosaics.
 
 **Depends on:** T-SETUP-01
-**Output:** verified table in `attributes.ts` and updated `teletext-spec.md`.
+**Output:** verified table in `screen-model.ts` and updated `teletext-spec.md`.
 
 ---
 
-## T-SCR-01 — Implement `computeScreenModel()` — row reset and attribute state machine
-
-**Prerequisite:** T-VERIFY-03 must be complete. Do not implement the state machine until the Set-At/Set-After table is verified.
+## [x] T-SCR-01 — Implement `computeScreenModel()` — row reset and attribute state machine
 
 Write tests in `screen-model.test.ts`:
 - Start of row: fg = white, bg = black, flash = false, height = normal.
-- After 0x01 (alpha red) at cell 0: cell 0 shows as space with the Set-At/Set-After behaviour confirmed in T-VERIFY-03.
-- After 0x1C (black background): background changes as per verified timing.
+- After 0x01 (alpha red, Set-After): attribute cell fg stays white; next cell is red.
+- After 0x09 (steady, Set-At): cancels flash on its own cell.
+- After 0x1C (black background, Set-At): bg is black on the attribute cell itself.
+- After 0x1D (new background, Set-At): bg := fg on the same cell.
 
-Implement the row-state machine using the verified table.
+Implement the row-state machine using the verified Set-At/Set-After table.
 
 **Depends on:** T-VERIFY-03, T-PAGE-01
 
 ---
 
-## T-SCR-02 — Implement `computeScreenModel()` — double height
+## [x] T-SCR-02 — Implement `computeScreenModel()` — double height
 
 Write tests:
-- Row r with 0x0D (double height) → row r cells have `height = 'double-top'`.
-- Row r+1 → all cells have `height = 'double-bottom'`.
-- Property P5: for any page from the builder arbitrary, if any cell in row r is double-top, all cells in row r+1 are double-bottom.
+- Row r (1–22) with 0x0D (Set-After) → cells after the attribute have `height = 'double-top'`.
+- Row r+1 → all cells have `height = 'double-bottom'` and `glyph = 0x20`.
+- Double height on row 0 → ignored (all cells stay 'normal').
+- Double height on row 23 → ignored (row ≥ 23 per spec).
+- Double height on row 22 (last valid row) → effective; row 23 becomes double-bottom.
+- Property P5: for any page from the builder arbitrary, if any cell in row r is double-top,
+  all cells in row r+1 are double-bottom with glyph=0x20.
 
 Implement double-height pass.
 
@@ -298,26 +311,28 @@ Update `.kiro/steering/teletext-spec.md`: replace `(VERIFY bit order)` with the 
 
 ---
 
-## T-SCR-03 — Implement `computeScreenModel()` — mosaic mode and hold mosaics
-
-**Prerequisite:** T-VERIFY-04 must be complete.
+## [x] T-SCR-03 — Implement `computeScreenModel()` — mosaic mode and hold mosaics
 
 Write tests:
-- After a mosaic colour attribute, subsequent cells are `isMosaic = true`.
-- 0x1E (hold mosaics): spacing attribute cell displays last mosaic glyph.
-- 0x1F (release mosaics): spacing attribute cell displays as space.
-- 0x19 / 0x1A: mosaicMode switches.
+- After a mosaic colour attribute (Set-After), subsequent cells are `isMosaic = true` for mosaic codes.
+- 0x1E (hold mosaics, Set-At): spacing attribute cell displays last mosaic glyph.
+- 0x1F (release mosaics, Set-After): the release cell itself still shows held mosaic; next cell does not.
+- 0x19 / 0x1A (Set-At): mosaicMode switches on the attribute cell.
+- 0x40–0x5F in mosaic mode: blast-through (not mosaic, isMosaic=false).
+- Single start-box (0x0B once): has no visible effect (needs two in a row).
 
 Implement mosaic handling.
 
-**Depends on:** T-VERIFY-04, T-SCR-02
+**Depends on:** T-VERIFY-03, T-SCR-02
 
 ---
 
-## T-SCR-PROP-01 — Property tests P5 for screen model
+## [x] T-SCR-PROP-01 — Property tests P5 for screen model
 
 Write `screen-model.prop.test.ts`:
-- P5: builder arbitrary → screen model → no row following a double-top row has any independently-authored content.
+- P5: builder arbitrary → screen model → if any cell in row r is double-top, all cells in row r+1 are double-bottom with glyph=0x20.
+- Additional: model always 25×40, heights and colours are valid, glyphs in 0x00–0x7F.
+- double-top never appears on row 0 or rows ≥ 23.
 
 **Depends on:** T-SCR-03, T-BLD-PROP-01
 
@@ -382,7 +397,7 @@ T-SETUP-01
 ├── T-VERIFY-02  (teletext-spec only)
 ├── T-VERIFY-04  (teletext-spec only)
 ├── T-VERIFY-05  (teletext-spec only)
-├── T-VERIFY-03  (teletext-spec only)
+├── [x] T-VERIFY-03  (verified 31.10.2026 against zvbi)
 ├── T-ATTR-01
 │   └── T-ADDR-01
 │       └── T-PAGE-01
@@ -399,10 +414,10 @@ T-SETUP-01
 │                                               └── T-DEC-03
 │                                                   └── T-DEC-PROP-01 (+ T-BLD-PROP-01)
 └── T-VERIFY-03
-    └── T-SCR-01  (+ T-PAGE-01)
-        └── T-SCR-02
-            └── T-SCR-03  (+ T-VERIFY-04)
-                ├── T-SCR-PROP-01 (+ T-BLD-PROP-01)
+    └── [x] T-SCR-01  (+ T-PAGE-01)
+        └── [x] T-SCR-02
+            └── [x] T-SCR-03  (+ T-VERIFY-04 — mosaic mode implemented; bit order VERIFY still pending)
+                ├── [x] T-SCR-PROP-01 (+ T-BLD-PROP-01)
                 └── T-SR-01
                     └── T-SR-PROP-01 (+ T-BLD-PROP-01)
 

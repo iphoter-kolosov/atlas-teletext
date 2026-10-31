@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { PageBuilder } from "./builder.js";
+import { decodeTti } from "./decoder.js";
 import { encodeRow, encodeTti } from "./encoder.js";
 import type { FastextLink } from "./page.js";
 
@@ -161,35 +162,60 @@ describe("encodeTti — T-ENC-03: FL line", () => {
     expect(tti).not.toContain("FL,");
   });
 
-  it("page with mix of present/absent → absent links emit 000", () => {
+  it("page with mix of present/absent → absent links emit 8FF (null-link sentinel)", () => {
     const builder = new PageBuilder();
     const links: FastextLink[] = [
       makeLink(1, 0x00), // present: 100
-      { present: false }, // absent: 000
+      { present: false }, // absent: 8FF
       makeLink(3, 0x00), // present: 300
-      { present: false }, // absent: 000
-      { present: false }, // absent: 000
+      { present: false }, // absent: 8FF
+      { present: false }, // absent: 8FF
       makeLink(1, 0x00), // present: 100
     ];
     const result = builder.fastextLinks(links);
     expect(result.ok).toBe(true);
     const tti = encodeTti(builder.build());
-    expect(tti).toContain("FL,100,000,300,000,000,100");
+    expect(tti).toContain("FL,100,8FF,300,8FF,8FF,100");
   });
 
   it("FL line uses uppercase hex for page numbers", () => {
     const builder = new PageBuilder();
     const links: FastextLink[] = [
-      makeLink(8, 0xff), // 8FF
+      makeLink(8, 0xfe), // 8FE (not 8FF to keep it present)
       makeLink(1, 0xab), // 1AB
-      { present: false },
-      { present: false },
-      { present: false },
+      { present: false }, // 8FF
+      { present: false }, // 8FF
+      { present: false }, // 8FF
       makeLink(1, 0x00), // 100
     ];
     const result = builder.fastextLinks(links);
     expect(result.ok).toBe(true);
     const tti = encodeTti(builder.build());
-    expect(tti).toContain("FL,8FF,1AB,000,000,000,100");
+    expect(tti).toContain("FL,8FE,1AB,8FF,8FF,8FF,100");
+  });
+
+  it("P4: absent link value 8FF round-trips as absent", () => {
+    // 8FF written by encoder is decoded back as absent by decoder
+    const builder = new PageBuilder();
+    const links: FastextLink[] = [
+      makeLink(1, 0x00), // red → 100
+      { present: false }, // green → 8FF
+      makeLink(3, 0x00), // yellow → 300
+      { present: false }, // cyan → 8FF
+      { present: false }, // link5 → 8FF
+      makeLink(1, 0x00), // index → 100
+    ];
+    builder.fastextLinks(links);
+    const tti = encodeTti(builder.build());
+    const decoded = decodeTti(tti);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const page = decoded.value[0];
+    expect(page?.fastextLinks[0]?.present).toBe(true);
+    expect(page?.fastextLinks[1]?.present).toBe(false); // 8FF → absent
+    expect(page?.fastextLinks[2]?.present).toBe(true);
+    expect(page?.fastextLinks[3]?.present).toBe(false); // 8FF → absent
+    expect(page?.fastextLinks[4]?.present).toBe(false); // 8FF → absent
+    expect(page?.fastextLinks[5]?.present).toBe(true);
   });
 });

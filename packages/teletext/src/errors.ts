@@ -10,7 +10,8 @@ export type TeletextErrorCode =
   | "INVALID_PAGE" // page out of range 0x00–0xFF
   | "INVALID_SUBPAGE" // subpage out of range 0–99
   | "INVALID_CYCLE_TIME" // cycle time out of range 1–255 after clamping
-  | "INVALID_FASTEXT_LINK" // fastext link array does not have exactly 6 entries
+  | "INVALID_FASTEXT_LINK" // fastext link array does not have exactly 6 entries, or an entry is malformed
+  | "FASTEXT_LINK_INVALID" // an individual link object is not {present:false} or {present:true,address:PageAddress}
   | "DECODE_INVALID_PN" // PN line has bad format
   | "DECODE_INVALID_OL" // OL line has bad format
   | "INVALID_CELL_CODE" // cell code out of range 0x00–0x7F

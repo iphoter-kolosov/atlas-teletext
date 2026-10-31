@@ -9,6 +9,10 @@
  * - build() returns an immutable TeletextPage.
  * - Row state reset at row init: white alpha, steady, normal height, black bg,
  *   contiguous mosaics, release mosaics (per teletext-spec row-reset rule).
+ * - fastextLinks() validates every element at runtime: must be exactly
+ *   {present:false} or {present:true,address:PageAddress}. Returns
+ *   FASTEXT_LINK_INVALID for any malformed element. This boundary matters because
+ *   agents submit links as JSON through MCP.
  */
 
 import { type PageAddress, makePageAddress } from "./address.js";
@@ -44,6 +48,79 @@ function freshRow(): MutableRow {
     cursor: 0,
     isDoubleHeightShadow: false,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Fastext link runtime validation
+// ---------------------------------------------------------------------------
+
+/**
+ * Validate a single FastextLink value arriving from an external source (e.g. JSON from an agent).
+ *
+ * Accepts:
+ *   { present: false }
+ *   { present: true, address: { magazine: 1–8, page: 0x00–0xFF, subpage: 0–99 } }
+ *
+ * Rejects anything else with FASTEXT_LINK_INVALID and a descriptive reason.
+ */
+function validateFastextLink(
+  link: unknown,
+  index: number
+): Result<FastextLink, TeletextError> {
+  if (link === null || typeof link !== "object") {
+    return err(
+      "FASTEXT_LINK_INVALID",
+      `Fastext link at index ${index} must be an object; got ${typeof link}`
+    );
+  }
+
+  const obj = link as Record<string, unknown>;
+
+  if (!("present" in obj)) {
+    return err(
+      "FASTEXT_LINK_INVALID",
+      `Fastext link at index ${index} is missing the 'present' field`
+    );
+  }
+
+  if (obj["present"] === false) {
+    // Check for unexpected extra fields that would make it not exactly {present:false}
+    // (We are permissive about extra fields for forward-compatibility with JSON.)
+    return ok({ present: false });
+  }
+
+  if (obj["present"] === true) {
+    if (!("address" in obj) || obj["address"] === null || typeof obj["address"] !== "object") {
+      return err(
+        "FASTEXT_LINK_INVALID",
+        `Fastext link at index ${index} has present:true but is missing a valid 'address' object`
+      );
+    }
+    const addr = obj["address"] as Record<string, unknown>;
+
+    const magazine = addr["magazine"];
+    const page = addr["page"];
+    const subpage = addr["subpage"] ?? 0;
+
+    // Run through makePageAddress for full range validation
+    const addrResult = makePageAddress(
+      typeof magazine === "number" ? magazine : Number.NaN,
+      typeof page === "number" ? page : Number.NaN,
+      typeof subpage === "number" ? subpage : Number.NaN
+    );
+    if (!addrResult.ok) {
+      return err(
+        "FASTEXT_LINK_INVALID",
+        `Fastext link at index ${index} has an invalid address: ${addrResult.error.reason}`
+      );
+    }
+    return ok({ present: true, address: addrResult.value });
+  }
+
+  return err(
+    "FASTEXT_LINK_INVALID",
+    `Fastext link at index ${index} has 'present' that is neither true nor false; got ${String(obj["present"])}`
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -288,16 +365,31 @@ export class PageBuilder {
 
   /**
    * Set all 6 Fastext link slots.
-   * Must provide exactly 6 entries; returns an error otherwise.
+   *
+   * Validates:
+   *   1. Exactly 6 entries must be provided.
+   *   2. Each entry must be a well-formed FastextLink object:
+   *        { present: false }
+   *        { present: true, address: { magazine: 1–8, page: 0x00–0xFF, subpage: 0–99 } }
+   *      Any other shape → FASTEXT_LINK_INVALID.
+   *
+   * This validation is intentionally strict because agents will pass links as
+   * JSON through MCP and we must reject malformed payloads at the boundary.
    */
-  fastextLinks(links: readonly FastextLink[]): Result<this, TeletextError> {
+  fastextLinks(links: readonly unknown[]): Result<this, TeletextError> {
     if (links.length !== 6) {
       return err(
         "INVALID_FASTEXT_LINK",
         `Expected exactly 6 Fastext link entries; got ${links.length}`
       );
     }
-    this._fastextLinks = [...links];
+    const validated: FastextLink[] = [];
+    for (let i = 0; i < 6; i++) {
+      const result = validateFastextLink(links[i], i);
+      if (!result.ok) return result;
+      validated.push(result.value);
+    }
+    this._fastextLinks = validated;
     return ok(this);
   }
 

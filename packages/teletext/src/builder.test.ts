@@ -357,3 +357,131 @@ describe("PageBuilder — T-BLD-04: page-level metadata setters", () => {
     expect(page2.rows[0]?.cells[1]).toBe(0x42);
   });
 });
+
+// ---------------------------------------------------------------------------
+// fastextLinks() runtime validation — second pass item 2
+// Agents will submit links as JSON through MCP; the boundary must validate
+// every element and reject malformed objects with FASTEXT_LINK_INVALID.
+// ---------------------------------------------------------------------------
+
+describe("PageBuilder.fastextLinks() — runtime validation of individual link objects", () => {
+  const absent = { present: false };
+  const validPresent = { present: true, address: { magazine: 1, page: 0x00, subpage: 0 } };
+
+  it("6 well-formed {present:false} entries → ok", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([absent, absent, absent, absent, absent, absent]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("6 well-formed {present:true, address:…} entries → ok", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([
+      validPresent,
+      validPresent,
+      validPresent,
+      validPresent,
+      validPresent,
+      validPresent,
+    ]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("wrong count (5) → INVALID_FASTEXT_LINK", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([absent, absent, absent, absent, absent]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("INVALID_FASTEXT_LINK");
+  });
+
+  it("a plain string element → FASTEXT_LINK_INVALID", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([absent, absent, "not-a-link", absent, absent, absent]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("FASTEXT_LINK_INVALID");
+  });
+
+  it("a null element → FASTEXT_LINK_INVALID", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([absent, absent, null, absent, absent, absent]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("FASTEXT_LINK_INVALID");
+  });
+
+  it("object missing 'present' field → FASTEXT_LINK_INVALID", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([
+      absent,
+      absent,
+      { address: { magazine: 1, page: 0, subpage: 0 } },
+      absent,
+      absent,
+      absent,
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("FASTEXT_LINK_INVALID");
+  });
+
+  it("{present:true} without address → FASTEXT_LINK_INVALID", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([
+      absent,
+      absent,
+      { present: true },
+      absent,
+      absent,
+      absent,
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("FASTEXT_LINK_INVALID");
+  });
+
+  it("{present:true, address with invalid magazine 0} → FASTEXT_LINK_INVALID", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([
+      absent,
+      absent,
+      { present: true, address: { magazine: 0, page: 0x00, subpage: 0 } },
+      absent,
+      absent,
+      absent,
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("FASTEXT_LINK_INVALID");
+  });
+
+  it("{present:true, address with page 0x100 (out of range)} → FASTEXT_LINK_INVALID", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([
+      absent,
+      absent,
+      { present: true, address: { magazine: 1, page: 0x100, subpage: 0 } },
+      absent,
+      absent,
+      absent,
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("FASTEXT_LINK_INVALID");
+  });
+
+  it("{present: 'yes'} (wrong present type) → FASTEXT_LINK_INVALID", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([
+      absent,
+      absent,
+      { present: "yes" },
+      absent,
+      absent,
+      absent,
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("FASTEXT_LINK_INVALID");
+  });
+
+  it("empty plain object {} → FASTEXT_LINK_INVALID", () => {
+    const builder = new PageBuilder();
+    const result = builder.fastextLinks([absent, absent, {}, absent, absent, absent]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("FASTEXT_LINK_INVALID");
+  });
+});

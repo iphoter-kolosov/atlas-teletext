@@ -42,7 +42,7 @@ WHEN an operation would cause a row to exceed 40 cells, the system SHALL reject 
 WHEN the builder sets a foreground colour, the system SHALL insert the corresponding alpha colour attribute (0x01–0x07) in the row at the current cursor position.
 
 ### REQ-BLD-005
-WHEN the builder sets a background colour using "new background", the system SHALL insert attribute 0x1D (new background) at the current cursor position, consistent with teletext-spec §12 (VERIFY Set-At/Set-After rules for 0x1D against ETSI EN 300 706 §12.2 before implementing the renderer).
+WHEN the builder sets a background colour using "new background", the system SHALL insert attribute 0x1D (new background) at the current cursor position, consistent with teletext-spec §12 (Set-At: new background takes effect on the same cell — verified 31.10.2026).
 
 ### REQ-BLD-006
 WHEN the builder sets "black background", the system SHALL insert attribute 0x1C at the current cursor position.
@@ -64,6 +64,9 @@ WHEN the builder holds or releases mosaics, the system SHALL insert attribute 0x
 
 ### REQ-BLD-012
 WHEN a row begins, the builder SHALL initialise the row state to: white alpha, steady, normal height, black background, contiguous mosaics, release mosaics — matching the teletext-spec row-reset rule.
+
+### REQ-BLD-013
+WHEN `fastextLinks()` is called, the system SHALL validate every element in the array at runtime. An element that is not exactly `{present: false}` or `{present: true, address: <valid PageAddress>}` SHALL be rejected with reason code `FASTEXT_LINK_INVALID`. This validation is required because agents submit links as JSON through MCP and the boundary must reject malformed payloads.
 
 ---
 
@@ -88,7 +91,7 @@ WHEN a row is encoded, the system SHALL NOT emit any raw byte with value < 0x20 
 WHEN a row is encoded, the system SHALL emit exactly 40 cells worth of encoded bytes (after ESC-expansion of control codes), dropping any cells beyond 40.
 
 ### REQ-ENC-007
-WHEN Fastext links are present, the system SHALL write one `FL,r,g,y,c,l,i` line containing the six page numbers in hex, with absent links represented as `000`.
+WHEN Fastext links are present, the system SHALL write one `FL,r,g,y,c,l,i` line containing the six page numbers in hex, with absent links represented as `8FF` (the teletext null-link sentinel: magazine 8, page FF). VERIFY against ETSI §9.4.2 / X/27 null-link encoding. The legacy value `000` SHALL NOT be written for absent links; only `8FF`.
 
 ### REQ-ENC-008
 WHEN a page contains rows with row index 25 or above (packet 28 or similar), the system SHALL write those as `OL,n,text` lines with n ≥ 25, consistent with the teletext-spec note that "25+ are packets".
@@ -107,7 +110,7 @@ WHEN the decoder reads an `OL,n,text` line, the system SHALL decode each ESC + b
 WHEN the decoder reads an `OL` line, the system SHALL accept at most 40 cells and discard any further characters.
 
 ### REQ-DEC-004
-WHEN the decoder reads a `FL` line, the system SHALL parse the six comma-separated hex page numbers into the page's Fastext link slots.
+WHEN the decoder reads a `FL` line, the system SHALL parse the six comma-separated hex page numbers into the page's Fastext link slots. The value `8FF` SHALL be decoded as an absent link. The legacy value `000` SHALL also be decoded as absent (for compatibility with files written by older encoders).
 
 ### REQ-DEC-005
 WHEN the decoder encounters an unrecognised key, the system SHALL silently skip that line (matching vbit2 behaviour for `DS`, `SP`, `DE`, `MS`).
@@ -123,22 +126,33 @@ WHEN decoding is complete, the system SHALL return a result that round-trips: ev
 WHEN the screen model is computed for a page row, the system SHALL apply the row-reset defaults at the start of each row: white alpha foreground, steady, normal height, black background, contiguous mosaics, release mosaics.
 
 ### REQ-SCR-002
-WHEN the screen model processes a spacing attribute, the system SHALL apply Set-At or Set-After timing as defined in ETSI EN 300 706 §12.2. (VERIFY the full Set-At / Set-After table against §12.2 before implementing.)
+WHEN the screen model processes a spacing attribute, the system SHALL apply Set-At or Set-After timing as verified 31.10.2026 against the zvbi Level 1 renderer.
+
+Set-At codes (take effect on the current cell):
+  0x09 steady, 0x0C normal height, 0x18 conceal, 0x19 contiguous mosaics,
+  0x1A separated mosaics, 0x1C black background, 0x1D new background, 0x1E hold mosaics.
+
+Set-After codes (take effect from the next cell):
+  0x01–0x07 alpha colour, 0x08 flash, 0x0A end box, 0x0B start box, 0x0D double height,
+  0x11–0x17 mosaic colour, 0x1B ESC, 0x1F release mosaics.
 
 ### REQ-SCR-003
-WHEN the screen model computes the resolved state for each cell, the system SHALL produce: glyph (7-bit code or mosaic pattern), foreground colour (one of 7 colours), background colour (one of 7 colours), flash flag (boolean), height mode (normal | double-height-top | double-height-bottom), mosaic mode (contiguous | separated), hold-mosaics flag (boolean).
+WHEN the screen model computes the resolved state for each cell, the system SHALL produce: glyph (7-bit code or mosaic pattern), foreground colour (one of 7 colours), background colour (one of 7 colours), flash flag (boolean), height mode (normal | double-top | double-bottom), mosaic mode (contiguous | separated), hold-mosaics flag (boolean).
 
 ### REQ-SCR-004
-WHEN a row r is marked double-height, the system SHALL render row r with `height = double-height-top` and mark row r+1 as `height = double-height-bottom`; every cell of row r+1 in the screen model SHALL display the same content as row r (the row below is visually occupied but not independently readable).
+WHEN a row r is marked double-height, the system SHALL render row r cells (after the attribute) with `height = double-top` and replace all cells of row r+1 with `height = double-bottom` and `glyph = 0x20`. Double-height is ignored on row 0 and on rows ≥ 23.
 
 ### REQ-SCR-005
-WHEN a cell holds a spacing attribute code (0x00–0x1F), it SHALL display as a space in the screen model (unless hold-mosaics is active for a mosaic attribute, in which case the last-held mosaic character is displayed instead).
+WHEN a cell holds a spacing attribute code (0x00–0x1F), it SHALL display as a space in the screen model (unless hold-mosaics is active in mosaic mode, in which case the last-held mosaic character is displayed instead).
 
 ### REQ-SCR-006
-WHEN hold-mosaics is active (0x1E set), the system SHALL display the last valid mosaic character in the cell occupied by a spacing attribute, until 0x1F (release mosaics) is encountered. (VERIFY hold-mosaics exact cell behaviour against §12.2.)
+WHEN hold-mosaics is active (0x1E set, Set-At), the system SHALL display the last valid mosaic character in the cell occupied by a spacing attribute, until 0x1F (release mosaics, Set-After) fires on the cell after 0x1F.
 
 ### REQ-SCR-007
-WHEN a row is in mosaic mode (a mosaic colour attribute 0x11–0x17 has been seen), the system SHALL interpret character codes in the G1 range as mosaic sextant patterns. (VERIFY G1 bit order against ETSI EN 300 706 §15.7.)
+WHEN a row is in mosaic mode (a mosaic colour attribute 0x11–0x17 has been seen, Set-After), the system SHALL interpret character codes in the mosaic ranges (0x20–0x3F, 0x60–0x7F — i.e. codes with bit 0x20 set) as G1 mosaic sextant patterns. Codes 0x40–0x5F are blast-through G0 capitals and SHALL NOT be marked as mosaic. (VERIFY G1 bit order against ETSI EN 300 706 §15.7.)
+
+### REQ-SCR-008
+WHEN a box attribute (start-box 0x0B, end-box 0x0A) is encountered, the system SHALL require two consecutive occurrences to change the box state. A single occurrence SHALL have no effect (Set-After, two-in-a-row rule per teletext-spec.md).
 
 ---
 
@@ -176,7 +190,7 @@ FOR ALL `OL` lines produced by the encoder: no raw byte with value < 0x20 other 
 FOR ALL Fastext links stored on a page: each non-absent link SHALL be a valid page address in the range 100–8FF (magazine 1–8, page 0x00–0xFF).
 
 ### REQ-PROP-P5
-FOR ALL rows in the screen model: if row r has `height = double-height-top`, then every cell in row r+1 SHALL have `height = double-height-bottom` and SHALL NOT contain independently-authored content.
+FOR ALL rows in the screen model: if row r has any cell with `height = double-top`, then every cell in row r+1 SHALL have `height = double-bottom` and `glyph = 0x20`.
 
 ### REQ-PROP-P6
 FOR ALL screen-reader text output: no character with code < 0x20 SHALL appear in the resulting string.

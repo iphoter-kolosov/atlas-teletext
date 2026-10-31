@@ -9,6 +9,10 @@
  *   Any raw byte < 0x20 that is not ESC → end of row
  *   At most 40 cells; extra characters are dropped.
  *   Rows shorter than 40 are padded with 0x20.
+ *
+ * FL absent link sentinel: "8FF" (teletext null-link: magazine 8, page FF).
+ * The legacy "000" value is also treated as absent for compatibility with
+ * files written by older encoders.
  */
 
 import { makePageAddress } from "./address.js";
@@ -175,20 +179,28 @@ function finalizeAccumulator(acc: PageAccumulator): TeletextPage {
 // ---------------------------------------------------------------------------
 
 /**
- * Parse a single Fastext hex page string (e.g. "100", "000", "8FF").
- * "000" → absent link.
- * Otherwise: first char = magazine digit, next two = page hex.
+ * Parse a single Fastext hex page string (e.g. "100", "8FF", "000").
+ *
+ * Absent sentinels:
+ *   "8FF" — the standard null-link value written by our encoder.
+ *   "000" — legacy absent value (not a valid magazine digit, treated as absent).
+ *
+ * Otherwise: first char = magazine digit (1–8), next two = page hex.
  */
 function parseFastextHex(s: string): FastextLink {
-  if (s === "000") return ABSENT_LINK;
-  if (s.length < 3) return ABSENT_LINK;
-  const magChar = s[0];
+  const trimmed = s.trim().toUpperCase();
+  // Both "8FF" null-link sentinel and "000" legacy absent → absent
+  if (trimmed === "8FF" || trimmed === "000") return ABSENT_LINK;
+  if (trimmed.length < 3) return ABSENT_LINK;
+  const magChar = trimmed[0];
   if (!magChar) return ABSENT_LINK;
   const mag = Number.parseInt(magChar, 10);
   if (mag < 1 || mag > 8) return ABSENT_LINK;
-  const pageHex = s.slice(1, 3);
+  const pageHex = trimmed.slice(1, 3);
   const page = Number.parseInt(pageHex, 16);
   if (Number.isNaN(page) || page < 0 || page > 0xff) return ABSENT_LINK;
+  // If the parsed address is magazine 8 page FF, it is also a null-link.
+  if (mag === 8 && page === 0xff) return ABSENT_LINK;
   const addrResult = makePageAddress(mag, page, 0);
   if (!addrResult.ok) return ABSENT_LINK;
   return { present: true, address: addrResult.value };

@@ -181,7 +181,24 @@ describe("decodeTti — T-DEC-03: FL line decoding", () => {
     }
   });
 
-  it("FL,000,200,000,400,000,100 → absent links where hex = 000", () => {
+  it("FL with 8FF absent sentinel → those slots decode as absent", () => {
+    // 8FF is the null-link sentinel written by our encoder for absent links
+    const tti = "PN,10000\nSC,0000\nPS,8000\nRE,0\nCT,8,T\nFL,100,8FF,300,8FF,8FF,100\n";
+    const result = decodeTti(tti);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const links = result.value[0]?.fastextLinks;
+      expect(links?.[0]?.present).toBe(true);
+      expect(links?.[1]?.present).toBe(false); // 8FF → absent
+      expect(links?.[2]?.present).toBe(true);
+      expect(links?.[3]?.present).toBe(false); // 8FF → absent
+      expect(links?.[4]?.present).toBe(false); // 8FF → absent
+      expect(links?.[5]?.present).toBe(true);
+    }
+  });
+
+  it("FL,000,200,000,400,000,100 → absent links where hex = 000 (legacy format)", () => {
+    // Legacy "000" is also decoded as absent for compatibility
     const tti = "PN,10000\nSC,0000\nPS,8000\nRE,0\nCT,8,T\nFL,000,200,000,400,000,100\n";
     const result = decodeTti(tti);
     expect(result.ok).toBe(true);
