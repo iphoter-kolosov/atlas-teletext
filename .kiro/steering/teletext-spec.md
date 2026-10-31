@@ -37,6 +37,7 @@ Rule: every fact used in code is listed here with its section. Marked **VERIFY**
 
 ## Characters
 - 7-bit, odd parity on air. G0 Latin with national option subsets (English, German, Hungarian, …), §15.2. VERIFY Hungarian subset table.
+- English option used by the TV (table `apps/tv/assets/g0-english-bedstead.json`): ASCII except 0x23 £, 0x5B ←, 0x5C ½, 0x5D →, 0x5E ↑, 0x5F #, 0x60 —, 0x7B ¼, 0x7C ‖, 0x7D ¾, 0x7E ÷; 0x7F is a solid block. Glyphs: Bedstead (CC0), the SAA5050 typeface, 5×9 in a 6×10 cell.
 
 ## .tti file (MRG Systems format) — verified 31.10.2026 against vbit2 sources
 Source: github.com/peterkvt80/vbit2 `filemonitor.cpp` (loader) and `ttxline.cpp` (line decoding). Keys vbit2 knows:
