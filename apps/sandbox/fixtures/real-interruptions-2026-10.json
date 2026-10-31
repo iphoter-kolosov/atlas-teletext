@@ -1,0 +1,108 @@
+{
+ "source": "anonymised daily totals from our hub's nightly friction audit (agents asking the owner); no names, amounts or content",
+ "days": [
+  {
+   "day": "2026-10-24",
+   "signatureRequests": 20,
+   "byKind": {
+    "security": 2,
+    "deploy": 18
+   },
+   "maxRepeatsOfOneAction": 15,
+   "humanHandCalls": 5,
+   "secretAsks": 9,
+   "emptyAgentAsks": 18
+  },
+  {
+   "day": "2026-10-25",
+   "signatureRequests": 5,
+   "byKind": {
+    "deploy": 3,
+    "security": 2
+   },
+   "maxRepeatsOfOneAction": 3,
+   "humanHandCalls": 3,
+   "secretAsks": 0,
+   "emptyAgentAsks": 3
+  },
+  {
+   "day": "2026-10-26",
+   "signatureRequests": 10,
+   "byKind": {
+    "deploy": 7,
+    "ops": 3
+   },
+   "maxRepeatsOfOneAction": 4,
+   "humanHandCalls": 16,
+   "secretAsks": 11,
+   "emptyAgentAsks": 9
+  },
+  {
+   "day": "2026-10-27",
+   "signatureRequests": 27,
+   "byKind": {
+    "deploy": 22,
+    "ops": 4,
+    "security": 1
+   },
+   "maxRepeatsOfOneAction": 7,
+   "humanHandCalls": 4,
+   "secretAsks": 1,
+   "emptyAgentAsks": 29
+  },
+  {
+   "day": "2026-10-28",
+   "signatureRequests": 18,
+   "byKind": {
+    "deploy": 16,
+    "ops": 1,
+    "security": 1
+   },
+   "maxRepeatsOfOneAction": 4,
+   "humanHandCalls": 5,
+   "secretAsks": 3,
+   "emptyAgentAsks": 25
+  },
+  {
+   "day": "2026-10-29",
+   "signatureRequests": 40,
+   "byKind": {
+    "install": 4,
+    "ops": 5,
+    "deploy": 30,
+    "security": 1
+   },
+   "maxRepeatsOfOneAction": 12,
+   "humanHandCalls": 10,
+   "secretAsks": 2,
+   "emptyAgentAsks": 37
+  },
+  {
+   "day": "2026-10-30",
+   "signatureRequests": 35,
+   "byKind": {
+    "security": 1,
+    "ops": 3,
+    "deploy": 30,
+    "install": 1
+   },
+   "maxRepeatsOfOneAction": 20,
+   "humanHandCalls": 6,
+   "secretAsks": 1,
+   "emptyAgentAsks": 31
+  },
+  {
+   "day": "2026-10-31",
+   "signatureRequests": 18,
+   "byKind": {
+    "ops": 5,
+    "deploy": 10,
+    "install": 3
+   },
+   "maxRepeatsOfOneAction": 5,
+   "humanHandCalls": 6,
+   "secretAsks": 1,
+   "emptyAgentAsks": 18
+  }
+ ]
+}
