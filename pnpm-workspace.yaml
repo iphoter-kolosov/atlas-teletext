@@ -1,0 +1,8 @@
+packages:
+  - 'packages/*'
+  - 'apps/*'
+
+# Build scripts allowed explicitly (pnpm blocks all others): native binaries for the linter and the test bundler.
+allowBuilds:
+  "@biomejs/biome": true
+  esbuild: true

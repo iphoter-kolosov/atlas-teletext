@@ -5,7 +5,7 @@ All teletext facts come from `.kiro/steering/teletext-spec.md`; do not introduce
 
 ---
 
-## T-SETUP-01 — Scaffold `packages/teletext`
+## [x] T-SETUP-01 — Scaffold `packages/teletext`
 
 Create the package skeleton:
 - `package.json` (name `@atlas/teletext`, `"type": "module"`, `"exports": "./src/index.ts"`)
@@ -39,7 +39,7 @@ Update `.kiro/steering/teletext-spec.md`: replace `(VERIFY subcode bits)` with t
 
 ---
 
-## T-ATTR-01 — Define attribute constants in `attributes.ts`
+## [x] T-ATTR-01 — Define attribute constants in `attributes.ts`
 
 Write the `ATTR` constant object exactly as shown in design.md, sourced only from teletext-spec.md.
 Include JSDoc comments referencing the attribute code and teletext-spec table.
@@ -53,7 +53,7 @@ Write unit tests in `attributes.test.ts` confirming:
 
 ---
 
-## T-ADDR-01 — Implement `PageAddress` type and validation
+## [x] T-ADDR-01 — Implement `PageAddress` type and validation
 
 Write tests in `address.test.ts` first:
 - `makePageAddress(1, 0x00, 0)` succeeds.
@@ -73,7 +73,7 @@ Implement `makePageAddress` and export `PageAddress` type.
 
 ---
 
-## T-PAGE-01 — Implement `TeletextPage`, `TeletextRow`, `FastextLink` types
+## [x] T-PAGE-01 — Implement `TeletextPage`, `TeletextRow`, `FastextLink` types
 
 Define all value types from design.md.
 Export from `src/index.ts`.
@@ -83,7 +83,7 @@ Write unit tests in `page.test.ts` confirming shape invariants (rows length === 
 
 ---
 
-## T-BLD-01 — Implement `PageBuilder` — row cursor and raw cell write
+## [x] T-BLD-01 — Implement `PageBuilder` — row cursor and raw cell write
 
 Write tests in `builder.test.ts` first:
 - A fresh builder produces 25 rows of 40 `0x20` cells.
@@ -98,7 +98,7 @@ Implement the cursor model and `rawCell`. No other builder methods yet.
 
 ---
 
-## T-BLD-02 — Implement `PageBuilder` — spacing attribute helpers
+## [x] T-BLD-02 — Implement `PageBuilder` — spacing attribute helpers
 
 Write tests covering each of:
 - `alphaColour('red')` appends 0x01, advances cursor.
@@ -116,7 +116,7 @@ Implement all spacing attribute helpers.
 
 ---
 
-## T-BLD-03 — Implement `PageBuilder` — text and mosaic helpers
+## [x] T-BLD-03 — Implement `PageBuilder` — text and mosaic helpers
 
 Write tests covering:
 - `text('HELLO')` appends 5 cells 0x48 0x45 0x4C 0x4C 0x4F.
@@ -130,7 +130,7 @@ Implement `text()` and `mosaic()`.
 
 ---
 
-## T-BLD-04 — Implement `PageBuilder` — page-level metadata setters
+## [x] T-BLD-04 — Implement `PageBuilder` — page-level metadata setters
 
 Write tests covering:
 - `cycleTime(5)` stores 5; `cycleTime(0)` clamps or errors (check teletext-spec: clamped to 1–255).
@@ -144,7 +144,7 @@ Implement metadata setters and `build()`.
 
 ---
 
-## T-BLD-PROP-01 — Property tests for `PageBuilder`
+## [x] T-BLD-PROP-01 — Property tests for `PageBuilder`
 
 Write `builder.prop.test.ts`:
 - P1: arbitrary sequence of valid builder operations → `build()` → all rows length === 40, all cells 0x00–0x7F.
@@ -156,7 +156,7 @@ Define and export `fc.Arbitrary<BuilderOp>` for use by other prop tests.
 
 ---
 
-## T-ENC-01 — Implement `encodeTti()` — PN / SC / PS / RE / CT lines
+## [x] T-ENC-01 — Implement `encodeTti()` — PN / SC / PS / RE / CT lines
 
 Write tests in `encoder.test.ts`:
 - Magazine 1, page 0x00, subpage 0 → `PN,10000`.
@@ -171,7 +171,7 @@ Implement the header lines of `encodeTti()`.
 
 ---
 
-## T-ENC-02 — Implement `encodeTti()` — OL row encoding
+## [x] T-ENC-02 — Implement `encodeTti()` — OL row encoding
 
 Write tests:
 - A row of 40 spaces → OL line with 40 space characters, no ESC sequences.
@@ -185,7 +185,7 @@ Implement `encodeRow()` and the OL loop.
 
 ---
 
-## T-ENC-03 — Implement `encodeTti()` — FL line
+## [x] T-ENC-03 — Implement `encodeTti()` — FL line
 
 Write tests:
 - Page with all 6 Fastext links present → `FL,r,g,y,c,l,i` in hex.
@@ -199,7 +199,7 @@ Implement the FL line.
 
 ---
 
-## T-DEC-01 — Implement `decodeTti()` — PN, SC, PS, RE, CT parsing
+## [x] T-DEC-01 — Implement `decodeTti()` — PN, SC, PS, RE, CT parsing
 
 Write tests in `decoder.test.ts`:
 - Round-trip of header fields: `PN,10000` → magazine 1, page 0x00, subpage 0.
@@ -213,7 +213,7 @@ Implement key dispatch and header field parsing.
 
 ---
 
-## T-DEC-02 — Implement `decodeTti()` — OL row decoding
+## [x] T-DEC-02 — Implement `decodeTti()` — OL row decoding
 
 Write tests:
 - `\x1BA` → cell 0 = 0x01 (alpha red).
@@ -229,7 +229,7 @@ Implement `decodeRow()` and the OL handler.
 
 ---
 
-## T-DEC-03 — Implement `decodeTti()` — FL line decoding
+## [x] T-DEC-03 — Implement `decodeTti()` — FL line decoding
 
 Write tests:
 - `FL,100,200,300,400,500,100` → 6 parsed links.
@@ -241,7 +241,7 @@ Implement FL parsing.
 
 ---
 
-## T-DEC-PROP-01 — Property test P2 (round-trip)
+## [x] T-DEC-PROP-01 — Property test P2 (round-trip)
 
 Write `encoder.prop.test.ts`:
 - P2: for all pages produced by the builder arbitrary (from T-BLD-PROP-01), `decodeTti(encodeTti(page))[0]` deep-equals `page`.
@@ -323,7 +323,7 @@ Write `screen-model.prop.test.ts`:
 
 ---
 
-## T-SR-01 — Implement `screenReaderText()`
+## [x] T-SR-01 — Implement `screenReaderText()`
 
 Write tests in `screen-reader.test.ts`:
 - A row of spaces returns empty (row omitted).
@@ -339,7 +339,7 @@ Implement `screenReaderText()`.
 
 ---
 
-## T-SR-PROP-01 — Property test P6 for screen-reader text
+## [x] T-SR-PROP-01 — Property test P6 for screen-reader text
 
 Write `screen-reader.prop.test.ts`:
 - P6: builder arbitrary → `screenReaderText(page)` → every character has code ≥ 0x20.
@@ -360,7 +360,7 @@ This is informational for now; the subset mapping is out of scope for `packages/
 
 ---
 
-## T-IDX-01 — Wire up `src/index.ts` public exports
+## [x] T-IDX-01 — Wire up `src/index.ts` public exports
 
 Export from `src/index.ts`:
 - All types: `PageAddress`, `TeletextPage`, `TeletextRow`, `FastextLink`, `TeletextError`, `TeletextErrorCode`, `CellDisplay`
