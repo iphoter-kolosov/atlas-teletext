@@ -30,3 +30,6 @@ We keep this log honestly, as part of the build. Each entry: what Kiro produced,
   they only checked that the height tag was present — the property is now "bottom half equals top half except `height`".
 - **Test hygiene:** the P1 property block ran four times (every file that imported its arbitrary also re-registered its `describe`),
   pushing the suite to 100 s. Arbitraries move to a non-test module.
+
+## 2026-10-31 · pass 3
+- Double-bottom fixed (same glyph and colours as the cell above), property strengthened. Shared arbitraries moved to `src/test-support/`: suite 161 tests, **18 s instead of 100 s**. vbit2 cross-check still byte-identical.

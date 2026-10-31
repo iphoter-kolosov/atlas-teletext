@@ -6,7 +6,7 @@
  */
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { applyOps, builderOpArb } from "./builder.prop.test.js";
+import { applyOps, builderOpArb } from "./test-support/arbitraries.js";
 import { screenReaderText } from "./screen-reader.js";
 
 describe("screenReaderText property tests — P6", () => {

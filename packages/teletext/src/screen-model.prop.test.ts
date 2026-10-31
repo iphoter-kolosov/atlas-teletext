@@ -1,9 +1,10 @@
 /**
  * Property tests for computeScreenModel (task T-SCR-PROP-01).
  *
- * Property P5: for any page from the builder arbitrary,
- *   if any cell in row r has height='double-top', then every cell in row r+1
- *   has height='double-bottom' and glyph=0x20 (independently-authored content replaced).
+ * Property P5 (strengthened pass 3): for any page from the builder arbitrary,
+ *   for every double-top cell at (r, c):
+ *     cell (r+1, c) equals cell (r, c) in ALL fields except height === "double-bottom".
+ *   Every cell in row r+1 has height === "double-bottom" when any cell in row r is double-top.
  *
  * Additional structural properties:
  * - Model always returns exactly 25 rows × 40 cells.
@@ -14,7 +15,7 @@
  */
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { applyOps, builderOpArb } from "./builder.prop.test.js";
+import { applyOps, builderOpArb } from "./test-support/arbitraries.js";
 import { computeScreenModel } from "./screen-model.js";
 
 const KNOWN_COLOURS = new Set([
@@ -30,7 +31,7 @@ const KNOWN_COLOURS = new Set([
 const KNOWN_HEIGHTS = new Set(["normal", "double-top", "double-bottom"]);
 
 describe("computeScreenModel — property tests (T-SCR-PROP-01)", () => {
-  it("P5: if any cell in row r is double-top, all cells in row r+1 are double-bottom with glyph=0x20", () => {
+  it("P5: for every double-top cell (r,c), cell (r+1,c) equals it except height='double-bottom'", () => {
     fc.assert(
       fc.property(
         fc.array(builderOpArb, { minLength: 0, maxLength: 50 }),
@@ -42,12 +43,38 @@ describe("computeScreenModel — property tests (T-SCR-PROP-01)", () => {
             const rowCells = model[r];
             if (!rowCells) continue;
             const hasDoubleTop = rowCells.some((c) => c.height === "double-top");
-            if (hasDoubleTop) {
-              const nextRow = model[r + 1];
-              expect(nextRow).toBeDefined();
-              for (let c = 0; c < 40; c++) {
-                expect(nextRow?.[c]?.height).toBe("double-bottom");
-                expect(nextRow?.[c]?.glyph).toBe(0x20);
+            if (!hasDoubleTop) continue;
+
+            const nextRow = model[r + 1];
+            expect(nextRow).toBeDefined();
+            if (!nextRow) continue;
+
+            for (let c = 0; c < 40; c++) {
+              const top = rowCells[c];
+              const bot = nextRow[c];
+              expect(bot).toBeDefined();
+              // Every cell in r+1 must be double-bottom (the whole row is taken over)
+              expect(bot?.height).toBe("double-bottom");
+
+              if (!top || !bot) continue;
+
+              if (top.height === "double-top") {
+                // Per zvbi (verified 31.10.2026): bottom half copies all top-half attrs
+                // exactly, only changing height to 'double-bottom'.
+                expect(bot.glyph).toBe(top.glyph);
+                expect(bot.fg).toBe(top.fg);
+                expect(bot.bg).toBe(top.bg);
+                expect(bot.flash).toBe(top.flash);
+                expect(bot.isMosaic).toBe(top.isMosaic);
+                expect(bot.mosaicMode).toBe(top.mosaicMode);
+                expect(bot.holdMosaics).toBe(top.holdMosaics);
+              } else {
+                // Non-double columns in a double-bottom row: space with default attrs
+                expect(bot.glyph).toBe(0x20);
+                expect(bot.fg).toBe("white");
+                expect(bot.bg).toBe("black");
+                expect(bot.flash).toBe(false);
+                expect(bot.isMosaic).toBe(false);
               }
             }
           }

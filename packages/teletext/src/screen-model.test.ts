@@ -116,7 +116,10 @@ describe("computeScreenModel — T-SCR-02: double height", () => {
     expect(model[5]?.[2]?.height).toBe("double-top");
   });
 
-  it("row r+1 following a double-height row → all cells have height='double-bottom' and glyph=0x20", () => {
+  it("row r+1 following a double-height row → all cells have height='double-bottom'", () => {
+    // Per zvbi (verified 31.10.2026): double-top cells copy their attrs into row r+1.
+    // Non-double columns get spaces with default attrs.  All cells in r+1 have
+    // height='double-bottom' regardless of which column was double-top.
     const builder = new PageBuilder();
     builder.row(5);
     builder.doubleHeight();
@@ -127,8 +130,59 @@ describe("computeScreenModel — T-SCR-02: double height", () => {
     expect(row6).toBeDefined();
     for (let c = 0; c < 40; c++) {
       expect(row6?.[c]?.height).toBe("double-bottom");
-      expect(row6?.[c]?.glyph).toBe(0x20);
     }
+  });
+
+  it("double-top cell copies glyph and attributes to the double-bottom cell directly below", () => {
+    // 'A' in yellow double-height on row 1 →
+    //   row 1 col 1: glyph='A' (0x41), fg=yellow, height=double-top
+    //   row 2 col 1: glyph='A' (0x41), fg=yellow, height=double-bottom
+    // Verified against zvbi: renderer draws bottom half of the same character data.
+    const builder = new PageBuilder();
+    builder.row(1);
+    builder.doubleHeight();         // cell 0: attr, Set-After → height=double-top from cell 1
+    builder.alphaColour("yellow");  // cell 1: attr, Set-After → fg=yellow from cell 2
+    builder.text("A");              // cell 2: glyph=0x41, fg=yellow, height=double-top
+    const model = computeScreenModel(builder.build());
+
+    const topCell = model[1]?.[2];
+    const bottomCell = model[2]?.[2];
+
+    // Confirm the top cell has the expected attributes
+    expect(topCell?.height).toBe("double-top");
+    expect(topCell?.glyph).toBe(0x41);
+    expect(topCell?.fg).toBe("yellow");
+    expect(topCell?.bg).toBe("black");
+    expect(topCell?.flash).toBe(false);
+    expect(topCell?.isMosaic).toBe(false);
+
+    // Row 2, same column: must be an exact copy except height='double-bottom'
+    expect(bottomCell?.height).toBe("double-bottom");
+    expect(bottomCell?.glyph).toBe(0x41);      // same glyph
+    expect(bottomCell?.fg).toBe("yellow");     // same fg
+    expect(bottomCell?.bg).toBe("black");      // same bg
+    expect(bottomCell?.flash).toBe(false);     // same flash
+    expect(bottomCell?.isMosaic).toBe(false);  // same isMosaic
+    expect(bottomCell?.mosaicMode).toBe(topCell?.mosaicMode); // same mosaicMode
+  });
+
+  it("non-double columns in a double-bottom row have glyph=0x20 and default attributes", () => {
+    // Row 1: only cell 1 onwards is double-top (cell 0 is a normal attribute cell).
+    // Row 2 col 0: should be space with default attrs (white fg, black bg, no flash).
+    const builder = new PageBuilder();
+    builder.row(1);
+    builder.doubleHeight(); // cell 0: normal height (Set-After not yet applied)
+    builder.text("A");      // cell 1: double-top, glyph=0x41
+    const model = computeScreenModel(builder.build());
+
+    // Col 0 of row 2: the doubleHeight attribute cell was normal height, so it becomes
+    // a default-attrs space in the double-bottom row.
+    const bottomCol0 = model[2]?.[0];
+    expect(bottomCol0?.height).toBe("double-bottom");
+    expect(bottomCol0?.glyph).toBe(0x20);
+    expect(bottomCol0?.fg).toBe("white");
+    expect(bottomCol0?.bg).toBe("black");
+    expect(bottomCol0?.flash).toBe(false);
   });
 
   it("double height on row 0 is ignored (row 0 cells stay normal)", () => {
@@ -166,10 +220,9 @@ describe("computeScreenModel — T-SCR-02: double height", () => {
     const model = computeScreenModel(builder.build());
     // Row 22: after the attribute cell, height should be double-top
     expect(model[22]?.[1]?.height).toBe("double-top");
-    // Row 23 should be double-bottom with glyph=0x20
+    // Row 23 should be all double-bottom
     for (let c = 0; c < 40; c++) {
       expect(model[23]?.[c]?.height).toBe("double-bottom");
-      expect(model[23]?.[c]?.glyph).toBe(0x20);
     }
   });
 });

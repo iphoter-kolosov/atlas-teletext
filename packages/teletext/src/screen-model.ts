@@ -30,7 +30,9 @@
  * Double height (T-SCR-02):
  *   - Ignored on row 0 and rows ≥ 23 (teletext-spec.md).
  *   - When present on a valid row r, row r cells get height='double-top'.
- *   - Row r+1 is NOT displayed: its cells become height='double-bottom' with glyph=0x20.
+ *   - Row r+1 is NOT displayed: per zvbi (verified 31.10.2026) each cell in r+1 is a
+ *     copy of the cell directly above it with height changed to 'double-bottom'.
+ *     Cells under a non-double column are spaces with default attributes.
  *
  * Mosaic mode and hold mosaics (T-SCR-03):
  *   - In mosaic mode, codes 0x20–0x3F and 0x60–0x7F are G1 mosaic sextants.
@@ -315,8 +317,12 @@ function computeRowModel(
  * 1. Process each row 0–24 through the Set-At/Set-After state machine.
  * 2. After the per-row pass, a second pass handles double-height:
  *    - Any row r (1 ≤ r ≤ 22) that has at least one cell with height='double-top':
- *      row r+1 is replaced entirely with double-bottom cells (glyph=0x20, all
- *      other fields from the default row state).
+ *      row r+1 cells are replaced. Each column is handled independently:
+ *      - Column c has height='double-top' in row r → row r+1 col c becomes a copy
+ *        of row r col c with height changed to 'double-bottom' (zvbi behaviour,
+ *        verified 31.10.2026: renderer draws bottom half of the same character).
+ *      - Column c is NOT double-top in row r → row r+1 col c becomes a space with
+ *        default row attributes (white fg, black bg, no flash, contiguous, no hold).
  * 3. Double height is silently ignored on row 0 and rows ≥ 23.
  */
 export function computeScreenModel(page: TeletextPage): readonly (readonly CellDisplay[])[] {
@@ -331,6 +337,10 @@ export function computeScreenModel(page: TeletextPage): readonly (readonly CellD
   // Second pass: double-height propagation.
   // Row r has double-top cells → row r+1 becomes all double-bottom.
   // Only rows 1–22 can have effective double-top (enforced in computeRowModel).
+  //
+  // Per zvbi (verified 31.10.2026): the bottom-half cell is a copy of the top-half
+  // cell with only `height` changed to 'double-bottom'. Under a non-double column
+  // the bottom cell is a space with default attributes.
   for (let r = 1; r <= 22; r++) {
     const rowCells = model[r];
     if (!rowCells) continue;
@@ -338,18 +348,33 @@ export function computeScreenModel(page: TeletextPage): readonly (readonly CellD
     if (hasDoubleTop && r + 1 <= 24) {
       const nextRow = model[r + 1];
       if (nextRow) {
-        // Replace every cell in r+1 with a double-bottom cell.
         for (let c = 0; c < 40; c++) {
-          nextRow[c] = {
-            glyph: 0x20,
-            fg: "white",
-            bg: "black",
-            flash: false,
-            height: "double-bottom",
-            mosaicMode: "contiguous",
-            holdMosaics: false,
-            isMosaic: false,
-          };
+          const topCell = rowCells[c];
+          if (topCell && topCell.height === "double-top") {
+            // Bottom half: copy all visual attributes from the top cell, change height only.
+            nextRow[c] = {
+              glyph: topCell.glyph,
+              fg: topCell.fg,
+              bg: topCell.bg,
+              flash: topCell.flash,
+              height: "double-bottom",
+              mosaicMode: topCell.mosaicMode,
+              holdMosaics: topCell.holdMosaics,
+              isMosaic: topCell.isMosaic,
+            };
+          } else {
+            // Non-double column: space with default row attributes.
+            nextRow[c] = {
+              glyph: 0x20,
+              fg: "white",
+              bg: "black",
+              flash: false,
+              height: "double-bottom",
+              mosaicMode: "contiguous",
+              holdMosaics: false,
+              isMosaic: false,
+            };
+          }
         }
       }
     }

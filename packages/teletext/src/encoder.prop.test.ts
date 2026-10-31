@@ -11,7 +11,7 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { decodeTti } from "./decoder.js";
 import { encodeTti } from "./encoder.js";
-import { applyOps, builderOpArb } from "./builder.prop.test.js";
+import { applyOps, builderOpArb } from "./test-support/arbitraries.js";
 
 describe("Encoder/Decoder property tests", () => {
   it("P2: encode → decode round-trip produces equal page", () => {

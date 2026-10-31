@@ -15,6 +15,7 @@ It exports five concerns through a single `index.ts`:
 
 Property tests live in `*.prop.test.ts` files beside the source.
 Unit tests live in `*.test.ts` files beside the source.
+Shared fast-check arbitraries live in `src/test-support/arbitraries.ts` (a non-test module).
 
 ---
 
@@ -33,18 +34,21 @@ packages/teletext/
     attributes.ts       Attribute code constants + Set-At/Set-After table
     errors.ts           Typed error union (reason codes)
     index.ts            public re-exports
+    test-support/
+      arbitraries.ts    Shared fast-check arbitraries (BuilderOp, builderOpArb, applyOps)
+                        NOT a test file — no describe/it blocks.
   src/
     address.test.ts
     address.prop.test.ts
     builder.test.ts
-    builder.prop.test.ts
+    builder.prop.test.ts       (re-exports from test-support/arbitraries for compat)
     encoder.test.ts
-    encoder.prop.test.ts
+    encoder.prop.test.ts       (imports from test-support/arbitraries)
     decoder.test.ts
     screen-model.test.ts
-    screen-model.prop.test.ts
+    screen-model.prop.test.ts  (imports from test-support/arbitraries)
     screen-reader.test.ts
-    screen-reader.prop.test.ts
+    screen-reader.prop.test.ts (imports from test-support/arbitraries)
   package.json
   tsconfig.json
   vitest.config.ts
@@ -345,7 +349,14 @@ START_BOX (0x0B) and END_BOX (0x0A) are Set-After codes that require **two conse
 ### Double-height rule
 
 After the per-row pass, a second pass handles double-height:
-- Row r (1 ≤ r ≤ 22) with any `double-top` cell → row r+1 cells replaced with `double-bottom`, `glyph=0x20`.
+- Row r (1 ≤ r ≤ 22) with any `double-top` cell → row r+1 cells replaced column by column:
+  - Column c is `double-top` in row r → row r+1 col c is a **copy** of row r col c with
+    `height` changed to `'double-bottom'`. All other fields (glyph, fg, bg, flash, isMosaic,
+    mosaicMode, holdMosaics) are preserved exactly.
+    **Rationale (zvbi verified 31.10.2026):** the renderer draws the bottom half of the same
+    character data; without copying attrs the bottom half draws incorrectly.
+  - Column c is NOT `double-top` in row r → row r+1 col c is a space with default row
+    attributes (white fg, black bg, flash=false, contiguous, no hold, isMosaic=false).
 - Double height on row 0 or rows ≥ 23 is suppressed (height stays `normal`).
 
 ### Mosaic mode
@@ -353,6 +364,25 @@ After the per-row pass, a second pass handles double-height:
 In mosaic mode (entered after a mosaic colour Set-After):
 - Codes with bit 0x20 set in ranges 0x20–0x3F, 0x60–0x7F → G1 mosaic sextants (`isMosaic = true`); the code becomes `lastMosaicGlyph`.
 - Codes 0x40–0x5F → blast-through G0 capitals (`isMosaic = false`).
+
+---
+
+## `test-support/arbitraries.ts`
+
+A **non-test** module (no `describe`/`it` blocks) that defines and exports the fast-check
+arbitraries shared by all `*.prop.test.ts` files:
+
+```ts
+export type BuilderOp = …;          // discriminated union of every builder operation
+export const builderOpArb: fc.Arbitrary<BuilderOp>;
+export function applyOps(ops: readonly BuilderOp[]): PageBuilder;
+```
+
+All `*.prop.test.ts` files import directly from `test-support/arbitraries.ts`.
+`builder.prop.test.ts` additionally re-exports them for backward compatibility.
+
+This ensures each `describe` block is registered exactly once, preventing duplicate suite
+execution and inflated test run times.
 
 ---
 
@@ -374,6 +404,7 @@ The result contains only characters with code ≥ 0x20 (property P6).
 ## Property-test strategy
 
 Each property maps to a `fast-check` test in a `*.prop.test.ts` file.
+All properties share the single `builderOpArb` defined in `test-support/arbitraries.ts`.
 
 | Property | Arbitraries | Check |
 |---|---|---|
@@ -381,10 +412,8 @@ Each property maps to a `fast-check` test in a `*.prop.test.ts` file.
 | P2 | same arbitrary → encode → decode | deep-equal original page |
 | P3 | same arbitrary → encode | every OL line: no byte < 0x20 except 0x1B in valid pair |
 | P4 | `fc.array(fc.tuple(fc.integer(1,8), fc.integer(0,255)))` | valid page addresses only accepted by Fastext setter |
-| P5 | builder ops including doubleHeight() | screen model: row r double-top → row r+1 all double-bottom with glyph=0x20 |
+| P5 | builder ops including doubleHeight() | screen model: for every double-top cell (r,c), cell (r+1,c) equals it except height==='double-bottom'; non-double cols in r+1 are spaces with default attrs |
 | P6 | same arbitrary → screenReaderText | no char code < 0x20 in result |
-
-Arbitraries for builder operations will be defined in `builder.prop.test.ts` and imported by the other `*.prop.test.ts` files to keep them consistent.
 
 ---
 

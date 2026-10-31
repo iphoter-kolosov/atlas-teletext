@@ -154,6 +154,12 @@ Write `builder.prop.test.ts`:
 
 Define and export `fc.Arbitrary<BuilderOp>` for use by other prop tests.
 
+**Pass 3 addition (test hygiene):** Shared arbitraries (`BuilderOp`, `builderOpArb`, `applyOps`)
+moved to `src/test-support/arbitraries.ts` (a non-test module, no `describe`/`it` blocks).
+`builder.prop.test.ts` imports from there and re-exports for backward compatibility.
+All other `*.prop.test.ts` files import directly from `test-support/arbitraries.ts`.
+This ensures each property suite is registered exactly once, preventing duplicate execution.
+
 **Depends on:** T-BLD-04
 
 ---
@@ -288,12 +294,16 @@ Implement the row-state machine using the verified Set-At/Set-After table.
 
 Write tests:
 - Row r (1–22) with 0x0D (Set-After) → cells after the attribute have `height = 'double-top'`.
-- Row r+1 → all cells have `height = 'double-bottom'` and `glyph = 0x20`.
+- Row r+1 → all cells have `height = 'double-bottom'`.
+- **Pass 3 fix:** each double-top cell at (r, c) copies glyph, fg, bg, flash, isMosaic, mosaicMode,
+  holdMosaics into (r+1, c) unchanged — only `height` becomes `'double-bottom'`.
+  Non-double columns in row r+1 become spaces with default attributes.
+  Example test: "A" in yellow double-height on row 1 → row 2 same column = "A" yellow double-bottom.
 - Double height on row 0 → ignored (all cells stay 'normal').
 - Double height on row 23 → ignored (row ≥ 23 per spec).
 - Double height on row 22 (last valid row) → effective; row 23 becomes double-bottom.
-- Property P5: for any page from the builder arbitrary, if any cell in row r is double-top,
-  all cells in row r+1 are double-bottom with glyph=0x20.
+- Property P5: for any page from the builder arbitrary, for every double-top cell (r, c),
+  cell (r+1, c) equals it except `height === "double-bottom"`.
 
 Implement double-height pass.
 
@@ -330,7 +340,9 @@ Implement mosaic handling.
 ## [x] T-SCR-PROP-01 — Property tests P5 for screen model
 
 Write `screen-model.prop.test.ts`:
-- P5: builder arbitrary → screen model → if any cell in row r is double-top, all cells in row r+1 are double-bottom with glyph=0x20.
+- P5 (strengthened pass 3): builder arbitrary → screen model → for every double-top cell (r, c),
+  cell (r+1, c) equals it in ALL fields except `height === "double-bottom"`;
+  non-double columns in row r+1 have glyph=0x20 and default attributes.
 - Additional: model always 25×40, heights and colours are valid, glyphs in 0x00–0x7F.
 - double-top never appears on row 0 or rows ≥ 23.
 
@@ -405,7 +417,7 @@ T-SETUP-01
 │               └── T-BLD-02
 │                   └── T-BLD-03
 │                       └── T-BLD-04
-│                           ├── T-BLD-PROP-01
+│                           ├── T-BLD-PROP-01  (arbitraries → test-support/arbitraries.ts)
 │                           └── T-ENC-01
 │                               └── T-ENC-02
 │                                   └── T-ENC-03
@@ -415,9 +427,9 @@ T-SETUP-01
 │                                                   └── T-DEC-PROP-01 (+ T-BLD-PROP-01)
 └── T-VERIFY-03
     └── [x] T-SCR-01  (+ T-PAGE-01)
-        └── [x] T-SCR-02
+        └── [x] T-SCR-02  (pass 3 fix: bottom copies top attrs)
             └── [x] T-SCR-03  (+ T-VERIFY-04 — mosaic mode implemented; bit order VERIFY still pending)
-                ├── [x] T-SCR-PROP-01 (+ T-BLD-PROP-01)
+                ├── [x] T-SCR-PROP-01 (+ T-BLD-PROP-01; P5 strengthened pass 3)
                 └── T-SR-01
                     └── T-SR-PROP-01 (+ T-BLD-PROP-01)
 
