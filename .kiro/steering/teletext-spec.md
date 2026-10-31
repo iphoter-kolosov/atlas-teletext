@@ -28,7 +28,16 @@ Rule: every fact used in code is listed here with its section. Marked **VERIFY**
 ## Characters
 - 7-bit, odd parity on air. G0 Latin with national option subsets (English, German, Hungarian, …), §15.2. VERIFY Hungarian subset table.
 
-## .tti file (MRG Systems format, read by vbit2)
-Lines `KEY,value`: `DE,` description · `PN,mppss` page number + subpage · `SC,` subcode · `PS,` page status · `CT,` cycle time ·
-`OL,n,text` output line n (control codes escaped) · `FL,red,green,yellow,cyan,next,index` Fastext links. VERIFY escaping rules and
-`PS` bits against vbit2 sources before export tests are written.
+## .tti file (MRG Systems format) — verified 31.10.2026 against vbit2 sources
+Source: github.com/peterkvt80/vbit2 `filemonitor.cpp` (loader) and `ttxline.cpp` (line decoding). Keys vbit2 knows:
+`DS SP DE CT PN SC PS MS OL FL RD RE PF`; one `KEY,value` per line.
+- `PN,mppss` — m = magazine 1–8 (first char must be '1'..'8'), pp = page hex 00–FF, ss = subpage **decimal** 00–99. Each `PN` starts a new subpage.
+- `SC,hhhh` — subcode, hex. `PS,hhhh` — page status flags, hex (typical `8000`). `RE,h` — region 0–F.
+- `CT,n,T|C` — cycle time n seconds (clamped 1–255); `T` = timed mode, `C` = cycles.
+- `OL,n,text` — output row n (row 0 header … 24; 25+ are packets, e.g. 28 page function/coding). Decoding per character:
+  byte `0x1B` (ESC) + next char → code = `next & 0x3F` — so a control code c (0x00–0x1F) is written as ESC followed by `c + 0x40`
+  (alpha red 0x01 → ESC `A`; the teletext ESC attribute 0x1B → ESC `[`). Bytes 0x80–0x9F also map to `& 0x7F`.
+  **Any other raw byte < 0x20 ends the line.** At most 40 cells; extra characters are dropped.
+- `FL,r,g,y,c,l,i` — six Fastext links, hex page numbers (red, green, yellow, cyan, link 5, index); subpage = any (0x3F7F).
+- `DE,` description, `DS,` source, `SP,` path, `MS,` mask — ignored on load.
+Property tests must cover: encode → vbit2-style decode returns the same 40-byte row for every row we can produce.
