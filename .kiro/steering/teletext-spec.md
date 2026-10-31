@@ -5,7 +5,7 @@ Rule: every fact used in code is listed here with its section. Marked **VERIFY**
 
 ## Page geometry
 - 40 columns. Row 0 = header (page number, service name, clock). Rows 1–23 = display. Row 24 = Fastext prompt row. (§9.3, VERIFY row 24 usage)
-- Page address: magazine 1–8 and two hex page digits; magazine 8 is transmitted as 0. Pages 100–8FF; human-dialled pages use decimal digits.
+- Page address: magazine 1–8 and two hex page digits. Magazine 8 is coded as 0 **only inside the broadcast packet header** (3-bit field); in `.tti` `PN` and `FL`, and everywhere in our API, magazine 8 is written as `8` (vbit2 rejects `0`). Pages 100–8FF; human-dialled pages use decimal digits.
 - Subpages: a page may rotate subpages (e.g. 101 1/3). (VERIFY subcode bits)
 
 ## Spacing attributes (Level 1, codes 0x00–0x1F, each occupies one cell and shows as a space unless "hold mosaics")
