@@ -20,10 +20,20 @@ Rule: every fact used in code is listed here with its section. Marked **VERIFY**
 | 0x0D | double height | 0x1D | new background (current foreground becomes background) |
 | 0x0E, 0x0F | double width / size (Level 2.5+, **not** Level 1) | 0x1E | hold mosaics |
 | 0x00, 0x10 | alpha/mosaic black (Level 2.5+, **not** Level 1) | 0x1F | release mosaics |
-- Set-At vs Set-After behaviour differs per attribute (§12.2). VERIFY the table before implementing the renderer.
+- **Set-At / Set-After — verified 31.10.2026** against the zvbi Level 1 renderer (`src/teletext.c`, the reference open-source decoder;
+  facts only, no code copied — zvbi is GPL). Per cell: (1) apply Set-At codes, (2) decide the glyph, (3) apply Set-After codes.
+  - Set-At: 0x09 steady, 0x0C normal size, 0x18 conceal, 0x19 contiguous, 0x1A separated, 0x1C black background,
+    0x1D new background (background := current foreground), 0x1E hold mosaics.
+  - Set-After: 0x01–0x07 alpha colour (also clears conceal, leaves mosaic mode), 0x08 flash, 0x0A end box, 0x0B start box,
+    0x0D double height, 0x11–0x17 mosaic colour (clears conceal, enters mosaic mode), 0x1B ESC (toggle G0 set), 0x1F release mosaics.
+  - Glyph of an attribute cell: space, or — if hold is on **and** mosaic mode is on — the last held mosaic character.
+  - In mosaic mode a code with bit 0x20 set (0x20–0x3F, 0x60–0x7F) is a mosaic and becomes the held mosaic; 0x40–0x5F show G0 capitals ("blast-through").
+  - Boxes need the code **twice in a row** (start box = 0x0B 0x0B, end box = 0x0A 0x0A); a single code does nothing.
+  - Double height is ignored on row 0 and on rows ≥ 23. When a row has double height, the next row is not displayed:
+    double cells become bottom halves, all other cells of the next row become spaces.
 - Start of every row resets to: white alpha, steady, normal height, black background, contiguous, release.
 - Double height: the row below is not displayed (its content ignored).
-- Mosaic (G1) characters: 2×3 sextants; bit mapping per §15.7. VERIFY bit order.
+- Mosaic (G1) characters: 2×3 sextants. Bits: 0x01 top-left, 0x02 top-right, 0x04 middle-left, 0x08 middle-right, 0x10 bottom-left, 0x40 bottom-right (0x20 always set; 0x7F = full block, 0x60 = bottom-right only). Separated mosaics draw the same sextants with gaps. VERIFY: bit order is from memory and matches Unicode sextant numbering 1–6; confirm against ETSI §15.7 before the renderer test is frozen.
 
 ## Characters
 - 7-bit, odd parity on air. G0 Latin with national option subsets (English, German, Hungarian, …), §15.2. VERIFY Hungarian subset table.
