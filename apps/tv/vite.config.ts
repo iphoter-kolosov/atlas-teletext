@@ -55,6 +55,8 @@ export default defineConfig({
       "@atlas/teletext": path.resolve(__dirname, "../../packages/teletext/src/index.ts"),
     },
   },
+  // Public stand behind the Cloudflare tunnel; Vite rejects unknown Host headers otherwise.
+  preview: { allowedHosts: ["teletext.ihor.work"] },
   build: {
     target: "es2022",
     outDir: "dist",
