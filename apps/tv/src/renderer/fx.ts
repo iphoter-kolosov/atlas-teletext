@@ -33,12 +33,16 @@ export function playChannelChange(
     return;
   }
 
+  // ctx is narrowed to non-null here. Assign to a const so nested closures
+  // below retain the non-null type without needing re-assertion.
+  const safeCtx: CanvasRenderingContext2D = ctx;
+
   const w = canvas.width;
   const h = canvas.height;
 
   // Phase 1: two frames of random colour noise.
   function noiseFrame(remaining: number, callback: () => void): void {
-    const imageData = ctx.createImageData(w, h);
+    const imageData = safeCtx.createImageData(w, h);
     const data = imageData.data;
     for (let i = 0; i < data.length; i += 4) {
       const v = (Math.random() * 256) | 0;
@@ -47,7 +51,7 @@ export function playChannelChange(
       data[i + 2] = v;
       data[i + 3] = 255;
     }
-    ctx.putImageData(imageData, 0, 0);
+    safeCtx.putImageData(imageData, 0, 0);
 
     if (remaining > 1) {
       requestAnimationFrame(() => noiseFrame(remaining - 1, callback));
@@ -63,7 +67,7 @@ export function playChannelChange(
 
     if (elapsed >= fadeDuration) {
       // Effect complete.
-      ctx.clearRect(0, 0, w, h);
+      safeCtx.clearRect(0, 0, w, h);
       onDone();
       return;
     }
@@ -71,8 +75,8 @@ export function playChannelChange(
     const progress = elapsed / fadeDuration;
     const alpha = 1 - progress; // start opaque, fade to transparent
 
-    ctx.fillStyle = `rgba(0,0,0,${alpha.toFixed(3)})`;
-    ctx.fillRect(0, 0, w, h);
+    safeCtx.fillStyle = `rgba(0,0,0,${alpha.toFixed(3)})`;
+    safeCtx.fillRect(0, 0, w, h);
 
     requestAnimationFrame(() => fadeFromBlack(startTime));
   }

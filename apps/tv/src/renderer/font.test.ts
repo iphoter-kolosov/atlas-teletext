@@ -64,4 +64,27 @@ describe("getGlyph", () => {
     expect(hasGlyph(0x00)).toBe(false);
     expect(hasGlyph(0x1f)).toBe(false);
   });
+
+  // --- Regression: 'v' must not render as 'w' ---
+  // Bug caught in live check (2026-11-01): lowercase v (0x76) appeared as w (0x77).
+  // These tests lock the exact bitmaps from g0-english-bedstead.json so any
+  // future off-by-one in key parsing or JSON ordering is caught immediately.
+
+  it("0x76 ('v') bitmap matches the Bedstead table", () => {
+    const rows = getGlyph(0x76);
+    // v: converges to a point — outer pixels narrowing to one centre pixel
+    expect(Array.from(rows)).toEqual([0, 0, 17, 17, 10, 10, 4, 0, 0]);
+  });
+
+  it("0x77 ('w') bitmap matches the Bedstead table", () => {
+    const rows = getGlyph(0x77);
+    // w: wider shape — outer pixels with a centre column in the lower rows
+    expect(Array.from(rows)).toEqual([0, 0, 17, 17, 21, 21, 10, 0, 0]);
+  });
+
+  it("0x76 ('v') and 0x77 ('w') bitmaps are distinct", () => {
+    const v = getGlyph(0x76);
+    const w = getGlyph(0x77);
+    expect(Array.from(v)).not.toEqual(Array.from(w));
+  });
 });

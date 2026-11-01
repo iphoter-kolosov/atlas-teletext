@@ -44,31 +44,52 @@ export function paintMosaic(
 
   // Compute sub-region boundaries.
   // 2 columns × 3 rows of sextants.
-  const colW = [Math.floor(w / 2), w - Math.floor(w / 2)]; // [left width, right width]
-  const rowH = [Math.floor(h / 3), Math.floor(h / 3), h - 2 * Math.floor(h / 3)]; // [top, mid, bot]
+  const colW0 = Math.floor(w / 2);
+  const colW1 = w - colW0;
+  const rowH0 = Math.floor(h / 3);
+  const rowH1 = Math.floor(h / 3);
+  const rowH2 = h - rowH0 - rowH1;
 
-  const colX = [x, x + colW[0]];
-  const rowY = [y, y + rowH[0], y + rowH[0] + rowH[1]];
+  const colX0 = x;
+  const colX1 = x + colW0;
+  const rowY0 = y;
+  const rowY1 = y + rowH0;
+  const rowY2 = y + rowH0 + rowH1;
 
-  // Sextant bit → [row, col]
-  const sextants: Array<[number, number, number]> = [
+  // Sextant bit → [col (0=left,1=right), row (0=top,1=mid,2=bot)]
+  const sextants: ReadonlyArray<readonly [bit: number, col: 0 | 1, row: 0 | 1 | 2]> = [
     [0x01, 0, 0], // top-left
-    [0x02, 0, 1], // top-right
-    [0x04, 1, 0], // mid-left
+    [0x02, 1, 0], // top-right
+    [0x04, 0, 1], // mid-left
     [0x08, 1, 1], // mid-right
-    [0x10, 2, 0], // bottom-left
-    [0x40, 2, 1], // bottom-right
+    [0x10, 0, 2], // bottom-left
+    [0x40, 1, 2], // bottom-right
   ];
 
   ctx.fillStyle = fg;
 
-  for (const [bit, row, col] of sextants) {
+  for (const [bit, col, row] of sextants) {
     if (!(pattern & bit)) continue;
 
-    const sx = colX[col] ?? x;
-    const sy = rowY[row] ?? y;
-    const sw = colW[col] ?? Math.floor(w / 2);
-    const sh = rowH[row] ?? Math.floor(h / 3);
+    // Explicit index lookup with error guard (fixes "object possibly undefined" TS error).
+    const sx: number =
+      col === 0 ? colX0 :
+      col === 1 ? colX1 :
+      (() => { throw new Error(`paintMosaic: unexpected col index ${col}`); })();
+    const sw: number =
+      col === 0 ? colW0 :
+      col === 1 ? colW1 :
+      (() => { throw new Error(`paintMosaic: unexpected col index ${col}`); })();
+    const sy: number =
+      row === 0 ? rowY0 :
+      row === 1 ? rowY1 :
+      row === 2 ? rowY2 :
+      (() => { throw new Error(`paintMosaic: unexpected row index ${row}`); })();
+    const sh: number =
+      row === 0 ? rowH0 :
+      row === 1 ? rowH1 :
+      row === 2 ? rowH2 :
+      (() => { throw new Error(`paintMosaic: unexpected row index ${row}`); })();
 
     if (separated) {
       // Inset by 1 px on all sides.

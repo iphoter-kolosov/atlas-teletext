@@ -153,4 +153,76 @@ describe("Remote", () => {
     const holdBtn = container.querySelector<HTMLButtonElement>("button[data-key='hold']");
     expect(holdBtn?.textContent).toBe("Tartás");
   });
+
+  // -------------------------------------------------------------------------
+  // Language switcher: current language hidden, other two shown (REQ-I18N-003)
+  // -------------------------------------------------------------------------
+
+  it("lang=en: RU and HU buttons visible, EN button hidden", () => {
+    const bus = new TvStateBus(initialState());
+    const container = makeContainer();
+    createRemote(container, bus, "en");
+
+    const ruBtn = container.querySelector<HTMLButtonElement>("button[data-lang='ru']");
+    const enBtn = container.querySelector<HTMLButtonElement>("button[data-lang='en']");
+    const huBtn = container.querySelector<HTMLButtonElement>("button[data-lang='hu']");
+
+    expect(ruBtn?.style.display).not.toBe("none");
+    expect(enBtn?.style.display).toBe("none");
+    expect(huBtn?.style.display).not.toBe("none");
+    // Labels are short uppercase codes, not native names
+    expect(ruBtn?.textContent).toBe("RU");
+    expect(huBtn?.textContent).toBe("HU");
+  });
+
+  it("lang=ru: EN and HU buttons visible, RU button hidden", () => {
+    const bus = new TvStateBus(initialState());
+    const container = makeContainer();
+    createRemote(container, bus, "ru");
+
+    const ruBtn = container.querySelector<HTMLButtonElement>("button[data-lang='ru']");
+    const enBtn = container.querySelector<HTMLButtonElement>("button[data-lang='en']");
+    const huBtn = container.querySelector<HTMLButtonElement>("button[data-lang='hu']");
+
+    expect(ruBtn?.style.display).toBe("none");
+    expect(enBtn?.style.display).not.toBe("none");
+    expect(huBtn?.style.display).not.toBe("none");
+    expect(enBtn?.textContent).toBe("EN");
+    expect(huBtn?.textContent).toBe("HU");
+  });
+
+  it("lang=hu: RU and EN buttons visible, HU button hidden", () => {
+    const bus = new TvStateBus(initialState());
+    const container = makeContainer();
+    createRemote(container, bus, "hu");
+
+    const ruBtn = container.querySelector<HTMLButtonElement>("button[data-lang='ru']");
+    const enBtn = container.querySelector<HTMLButtonElement>("button[data-lang='en']");
+    const huBtn = container.querySelector<HTMLButtonElement>("button[data-lang='hu']");
+
+    expect(ruBtn?.style.display).not.toBe("none");
+    expect(enBtn?.style.display).not.toBe("none");
+    expect(huBtn?.style.display).toBe("none");
+    expect(ruBtn?.textContent).toBe("RU");
+    expect(enBtn?.textContent).toBe("EN");
+  });
+
+  it("switching from EN to RU hides RU button and shows EN", () => {
+    const bus = new TvStateBus(initialState());
+    const container = makeContainer();
+    const remote = createRemote(container, bus, "en");
+
+    // Before: EN is hidden, RU and HU visible
+    const ruBtn = container.querySelector<HTMLButtonElement>("button[data-lang='ru']");
+    const enBtn = container.querySelector<HTMLButtonElement>("button[data-lang='en']");
+    expect(enBtn?.style.display).toBe("none");
+    expect(ruBtn?.style.display).not.toBe("none");
+
+    // Switch to RU
+    remote.updateLang("ru");
+
+    // After: RU is hidden, EN and HU visible
+    expect(ruBtn?.style.display).toBe("none");
+    expect(enBtn?.style.display).not.toBe("none");
+  });
 });

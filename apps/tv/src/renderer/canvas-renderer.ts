@@ -7,6 +7,11 @@
  * Scale: largest integer k ≥ 1 s.t. k×480 ≤ viewportW AND k×500 ≤ viewportH.
  * If no integer ≥ 1 fits, use min(viewportW/480, viewportH/500).
  *
+ * CSS display size uses 4:3 CRT aspect ratio derived from height:
+ *   CSS_W = round(CANVAS_H * scale * 4/3)   ≈ 667 at k=1
+ *   CSS_H = CANVAS_H * scale                = 500 at k=1
+ * The canvas pixels are horizontally stretched to match the CRT look.
+ *
  * Double height:
  *   double-top → draw upper half of the glyph scaled ×2 vertically.
  *   double-bottom → draw lower half of the same glyph scaled ×2 vertically.
@@ -40,7 +45,14 @@ export class CanvasRenderer {
 
   /**
    * Mount the renderer to a canvas element.
-   * Sets the canvas native size and CSS scaling.
+   * Sets the canvas native size and CSS dimensions.
+   *
+   * The native canvas is 480×500 px (CANVAS_W × CANVAS_H).
+   * CSS display size uses a 4:3 CRT aspect ratio derived from the CSS height:
+   *   CSS_H = CANVAS_H * scale            (= 500 at k=1)
+   *   CSS_W = round(CSS_H * 4/3)          (≈ 667 at k=1)
+   * This horizontally stretches the canvas to match a real CRT teletext display
+   * (REQ-SCR-008 / design.md "4:3 pixel aspect like a CRT").
    */
   mount(canvas: HTMLCanvasElement, viewportW: number, viewportH: number): void {
     this._canvas = canvas;
@@ -50,8 +62,9 @@ export class CanvasRenderer {
     canvas.width = CANVAS_W;
     canvas.height = CANVAS_H;
 
-    const cssW = CANVAS_W * this._scale;
+    // CSS display: 4:3 based on height.
     const cssH = CANVAS_H * this._scale;
+    const cssW = Math.round(cssH * (4 / 3));
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
     canvas.style.imageRendering = "pixelated";
@@ -59,7 +72,8 @@ export class CanvasRenderer {
 
   /**
    * Compute the appropriate scale factor for a viewport.
-   * Returns the largest integer k ≥ 1 that fits, or the largest fractional scale if none does.
+   * Returns the largest integer k ≥ 1 that fits (based on native canvas size),
+   * or the largest fractional scale if no integer ≥ 1 fits.
    */
   computeScale(viewportW: number, viewportH: number): number {
     const kMax = Math.min(Math.floor(viewportW / CANVAS_W), Math.floor(viewportH / CANVAS_H));

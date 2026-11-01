@@ -2,7 +2,9 @@
  * On-screen remote control — DOM structure.
  *
  * Design: design.md § remote.ts
- * Language switcher order: RU · EN · HU (REQ-I18N-003).
+ * Language switcher (REQ-I18N-003): fixed order RU · EN · HU.
+ * The CURRENT language is NOT shown as a button; only the other two languages
+ * appear as buttons (labels: "RU", "EN", "HU" — not localised native names).
  */
 import type { FastextLink, TeletextPage } from "@atlas/teletext";
 import type { TvStateBus } from "../state/tv-state.js";
@@ -32,6 +34,12 @@ const FASTEXT_KEY_INDEX: Record<FastextColour, 0 | 1 | 2 | 3> = {
   cyan: 3,
 };
 
+/** Fixed display order for the language switcher (REQ-I18N-003). */
+const LANG_ORDER: Lang[] = ["ru", "en", "hu"];
+
+/** Short uppercase labels for the language switcher buttons (REQ-I18N-003). */
+const LANG_LABEL: Record<Lang, string> = { ru: "RU", en: "EN", hu: "HU" };
+
 export class Remote {
   readonly el: HTMLElement;
   private readonly _bus: TvStateBus;
@@ -40,7 +48,9 @@ export class Remote {
   private _holdBtn: HTMLButtonElement;
   private _revealBtn: HTMLButtonElement;
   private _indexBtn: HTMLButtonElement;
+  /** Lang → button element. Only two are visible at any time (non-current languages). */
   private _langBtns: Record<Lang, HTMLButtonElement>;
+  private _langRow: HTMLElement;
   private _digitBtns: Record<string, HTMLButtonElement> = {};
 
   constructor(container: HTMLElement, bus: TvStateBus, lang: Lang) {
@@ -114,20 +124,19 @@ export class Remote {
     navRow.appendChild(this._holdBtn);
     navRow.appendChild(this._revealBtn);
 
-    // --- Language switcher (order: RU · EN · HU) ---
+    // --- Language switcher (fixed order: RU · EN · HU; current lang hidden) ---
+    // Only the two non-current languages are visible as buttons (REQ-I18N-003).
     const langRow = document.createElement("div");
     langRow.className = "remote__lang";
+    this._langRow = langRow;
 
     this._langBtns = {} as Record<Lang, HTMLButtonElement>;
-    const langOrder: Lang[] = ["ru", "en", "hu"];
-    const langLabels: Record<Lang, string> = { ru: "РУС", en: "ENG", hu: "MAG" };
-    for (const l of langOrder) {
+    for (const l of LANG_ORDER) {
       const btn = document.createElement("button");
       btn.dataset["lang"] = l;
-      btn.className = `lang-btn${l === lang ? " lang-btn--active" : ""}`;
-      btn.setAttribute("aria-label", `Language: ${l.toUpperCase()}`);
-      btn.setAttribute("aria-pressed", l === lang ? "true" : "false");
-      btn.textContent = langLabels[l];
+      btn.className = "lang-btn";
+      btn.setAttribute("aria-label", `Switch to ${l.toUpperCase()}`);
+      btn.textContent = LANG_LABEL[l];
       btn.addEventListener("click", () => {
         bus.emit({ type: "LANG_CHANGED", lang: l });
         this.updateLang(l);
@@ -142,6 +151,9 @@ export class Remote {
     el.appendChild(langRow);
 
     container.appendChild(el);
+
+    // Apply initial visibility (hide the current language button).
+    this._refreshLangVisibility(lang);
   }
 
   /**
@@ -160,7 +172,7 @@ export class Remote {
   }
 
   /**
-   * Relabel all buttons for the new language.
+   * Relabel all buttons for the new language and update the lang switcher visibility.
    */
   updateLang(lang: Lang): void {
     this._lang = lang;
@@ -172,11 +184,24 @@ export class Remote {
     this._holdBtn.textContent = t("remote.hold", lang);
     this._revealBtn.textContent = t("remote.reveal", lang);
 
-    for (const l of ["ru", "en", "hu"] as Lang[]) {
+    this._refreshLangVisibility(lang);
+  }
+
+  /**
+   * Show only the two non-current language buttons, in fixed order RU · EN · HU.
+   * The current language is hidden entirely (REQ-I18N-003 owner's rule).
+   */
+  private _refreshLangVisibility(current: Lang): void {
+    for (const l of LANG_ORDER) {
       const btn = this._langBtns[l];
-      const active = l === lang;
-      btn.classList.toggle("lang-btn--active", active);
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      if (l === current) {
+        // Hide the current language button.
+        btn.style.display = "none";
+        btn.setAttribute("aria-hidden", "true");
+      } else {
+        btn.style.display = "";
+        btn.removeAttribute("aria-hidden");
+      }
     }
   }
 
