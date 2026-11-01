@@ -1,0 +1,32 @@
+DS,Atlas Teletext
+SP,fixtures/101.tti
+PN,10100
+SC,0000
+PS,8000
+RE,0
+CT,15,T
+OL,0,G101      DECISIONS WAITING       G   
+OL,1,GM DECISIONS WAITING         
+OL,3,Q
+OL,4,G                                        
+OL,5,C 1  Sign payment EUR 12000 (2h) 
+OL,6,G                                        
+OL,7,C 2  Approve blog post           
+OL,8,G    Kiroween 2026 recap         
+OL,9,G                                        
+OL,10,C 3  Confirm server restart     
+OL,11,G    Maintenance window         
+OL,12,G                                        
+OL,13,G                                        
+OL,14,G                                        
+OL,15,G                                        
+OL,16,G                                        
+OL,17,G                                        
+OL,18,G                                        
+OL,19,G                                        
+OL,20,G                                        
+OL,21,G                                        
+OL,22,G                                        
+OL,23,G                                        
+OL,24,ASign      BLater   CSkip   GIndex   
+FL,200,300,8FF,8FF,8FF,100

@@ -1,0 +1,142 @@
+/**
+ * App — top-level controller that wires all modules together.
+ *
+ * Data flow (design.md):
+ *   User input (remote/keyboard) → TvStateBus → Navigator (→ API → page loaded)
+ *   → CanvasRenderer + ScreenMirror
+ *
+ * Clock runs its own interval and paints directly to the canvas.
+ */
+import { computeScreenModel } from "@atlas/teletext";
+import { CanvasRenderer } from "./renderer/canvas-renderer.js";
+import { startClock } from "./renderer/clock.js";
+import { playChannelChange, prefersReducedMotion } from "./renderer/fx.js";
+import { Navigator } from "./nav/navigator.js";
+import { attachKeyboard } from "./remote/keyboard.js";
+import { createRemote } from "./remote/remote.js";
+import { createScreenMirror } from "./screen-mirror.js";
+import { TvStateBus, initialState } from "./state/tv-state.js";
+
+export class App {
+  private readonly _container: HTMLElement;
+  private readonly _bus: TvStateBus;
+  private readonly _renderer: CanvasRenderer;
+  // Navigator is constructed for side effects (event wiring); store to prevent GC.
+  private readonly _navigator: Navigator;
+  private _stopClock: (() => void) | null = null;
+  private _stopKeyboard: (() => void) | null = null;
+
+  constructor(container: HTMLElement) {
+    this._container = container;
+    this._bus = new TvStateBus(initialState());
+    this._renderer = new CanvasRenderer();
+    this._navigator = new Navigator(this._bus);
+  }
+
+  start(): void {
+    const bus = this._bus;
+    const state = bus.state;
+
+    // ---- Layout structure ----
+    const wrapper = document.createElement("div");
+    wrapper.id = "tv-wrapper";
+    wrapper.className = "tv-wrapper";
+
+    const screenWrapper = document.createElement("div");
+    screenWrapper.id = "screen-wrapper";
+    screenWrapper.className = "screen-wrapper";
+
+    // Main canvas (pixel-exact teletext render)
+    const canvas = document.createElement("canvas");
+    canvas.id = "tv-screen";
+    canvas.setAttribute("aria-hidden", "true");
+    screenWrapper.appendChild(canvas);
+
+    // Screen mirror (accessible, visually hidden)
+    const mirror = createScreenMirror();
+    screenWrapper.appendChild(mirror.el);
+
+    // FX overlay canvas (positioned on top of main canvas for channel-change effect)
+    const fxCanvas = document.createElement("canvas");
+    fxCanvas.id = "tv-fx";
+    fxCanvas.setAttribute("aria-hidden", "true");
+    fxCanvas.style.position = "absolute";
+    fxCanvas.style.top = "0";
+    fxCanvas.style.left = "0";
+    fxCanvas.style.pointerEvents = "none";
+    screenWrapper.appendChild(fxCanvas);
+
+    // Remote
+    const remoteContainer = document.createElement("div");
+    remoteContainer.id = "remote-container";
+    const remote = createRemote(remoteContainer, bus, state.lang);
+
+    wrapper.appendChild(screenWrapper);
+    wrapper.appendChild(remoteContainer);
+    this._container.appendChild(wrapper);
+
+    // ---- Mount renderer ----
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    this._renderer.mount(canvas, vw, vh);
+
+    // FX canvas must match main canvas CSS dimensions
+    fxCanvas.width = canvas.width;
+    fxCanvas.height = canvas.height;
+    fxCanvas.style.width = canvas.style.width;
+    fxCanvas.style.height = canvas.style.height;
+    fxCanvas.style.imageRendering = "pixelated";
+
+    // ---- Repaint function ----
+    const repaint = (): void => {
+      const page = state.currentPage;
+      if (!page) return;
+      const model = computeScreenModel(page);
+      this._renderer.paint(model, state.reveal, state.flashPhase);
+      mirror.update(page);
+      remote.updateFastext(page);
+    };
+
+    // ---- Subscribe to bus events ----
+
+    bus.on("PAGE_LOADED", () => {
+      playChannelChange(fxCanvas, repaint, prefersReducedMotion());
+    });
+
+    bus.on("SUBPAGE_TICK", repaint);
+
+    bus.on("FLASH_TICK", () => {
+      state.flashPhase = !state.flashPhase;
+      repaint();
+    });
+
+    bus.on("LANG_CHANGED", (e) => {
+      state.lang = e.lang;
+      remote.updateLang(e.lang);
+    });
+
+    bus.on("PAGE_NOT_FOUND", (_e) => {
+      // TODO: display a built-in "Page not found" page.
+    });
+
+    // Flash timer (1 Hz — on/off each 500 ms)
+    setInterval(() => bus.emit({ type: "FLASH_TICK" }), 500);
+
+    // ---- Clock ----
+    this._stopClock = startClock(this._renderer, state);
+
+    // ---- Keyboard ----
+    this._stopKeyboard = attachKeyboard(window, bus);
+
+    // ---- Load index page ----
+    bus.emit({ type: "PAGE_REQUESTED", num: "100" });
+
+    // Prevent unused variable lint warnings
+    void this._navigator;
+  }
+
+  destroy(): void {
+    this._stopClock?.();
+    this._stopKeyboard?.();
+  }
+}

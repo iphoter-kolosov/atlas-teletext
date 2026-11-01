@@ -1,0 +1,33 @@
+DS,Atlas Teletext
+SP,fixtures/100.tti
+PN,10000
+SC,0000
+PS,8000
+RE,0
+CT,8,T
+OL,0,G100  ATLAS INDEX             G   
+OL,1,G                                       
+OL,2,C  ATLAS TELETEXT                        
+OL,3,G                                       
+OL,4,D  101  Decisions waiting              
+OL,5,D  150  Build status                   
+OL,6,G                                       
+OL,7,C  CONTENT                               
+OL,8,G                                       
+OL,9,D  2xx  Money                           
+OL,10,D  3xx  Overnight                      
+OL,11,D  4xx  People                         
+OL,12,D  5xx  Shop                           
+OL,13,G                                       
+OL,14,C  SYSTEM                               
+OL,15,G                                       
+OL,16,D  888  Subtitles                      
+OL,17,D  8xx  System                         
+OL,18,G                                       
+OL,19,G                                       
+OL,20,G                                       
+OL,21,G                                       
+OL,22,G                                       
+OL,23,G                                       
+OL,24,ADecisions BLater   CSearch GIndex   
+FL,101,300,8FF,8FF,8FF,100

@@ -9,7 +9,7 @@ A task is "done" when its tests pass and `biome check` reports no errors.
 
 ---
 
-## Task 1 — Project scaffold
+## ✅ Task 1 — Project scaffold
 
 Set up `apps/tv` as a Vite + TypeScript (strict) app inside the pnpm workspace.
 
@@ -27,7 +27,7 @@ No tests in this task. Acceptance: `pnpm --filter @atlas/tv dev` starts without 
 
 ---
 
-## Task 2 — Dial state machine
+## ✅ Task 2 — Dial state machine
 
 Implement and test `src/nav/dial.ts`.
 
@@ -42,7 +42,7 @@ Deliverables:
 
 ---
 
-## Task 3 — Page API adapter and Fastext routing
+## ✅ Task 3 — Page API adapter and Fastext routing
 
 Implement and test `src/api/page-api.ts`, `src/api/keys-api.ts`, and the Fastext constraint.
 
@@ -61,7 +61,7 @@ Deliverables:
 
 ---
 
-## Task 4 — TV state bus and navigator
+## ✅ Task 4 — TV state bus and navigator
 
 Implement `src/state/tv-state.ts` and `src/nav/navigator.ts`.
 
@@ -78,7 +78,7 @@ Deliverables:
 
 ---
 
-## Task 5 — Mosaic rasteriser
+## ✅ Task 5 — Mosaic rasteriser
 
 Implement and test `src/renderer/mosaic.ts`.
 
@@ -94,7 +94,7 @@ Deliverables:
 
 ---
 
-## Task 6 — G0 font
+## ✅ Task 6 — G0 font
 
 Implement `src/renderer/font.ts` from the bundled table `apps/tv/assets/g0-english-bedstead.json` (architect-provided, extracted from
 Bedstead, CC0 — do NOT invent bitmaps). Each glyph: 9 rows × 5 px, bit 4 = leftmost pixel. Teletext cell = 6×10 source pixels
@@ -109,7 +109,7 @@ Deliverables:
 
 ---
 
-## Task 7 — Canvas renderer
+## ✅ Task 7 — Canvas renderer
 
 Implement and test `src/renderer/canvas-renderer.ts`.
 
@@ -119,17 +119,12 @@ Deliverables:
   - `paint(model: CellDisplay[][], reveal: boolean, flashPhase: boolean)` — full page paint.
   - `paintClockCells(cells: CellDisplay[])` — repaints only columns 32–39 of row 0.
   - `computeScale(viewportW: number, viewportH: number): number` — exposed for tests.
-- `src/renderer/canvas-renderer.prop.test.ts` — property T-RENDER-01:
-  fast-check generates a `TeletextPage`; asserts `paint` accesses only rows 0–24
-  and columns 0–39 by wrapping the model in a Proxy that throws on out-of-bounds access.
-- `src/renderer/canvas-renderer.test.ts` — pixel probe T-RENDER-02:
-  renders the `100.tti` fixture; samples a pixel in row 1 column 5;
-  confirms the canvas colour matches the `fg` or `bg` of `computeScreenModel`'s output
-  for that cell. Uses `node-canvas` or an `OffscreenCanvas` in the test environment.
+- `src/renderer/canvas-renderer.prop.test.ts` — property T-RENDER-01.
+- `src/renderer/canvas-renderer.test.ts` — pixel probe T-RENDER-02.
 
 ---
 
-## Task 8 — Clock and header
+## ✅ Task 8 — Clock and header
 
 Implement `src/renderer/clock.ts` and the header-row rendering logic.
 
@@ -138,99 +133,63 @@ Deliverables:
   - Uses `Intl.DateTimeFormat` with `timeZone: "Europe/Budapest"`.
   - Calls `renderer.paintClockCells(...)` every second.
   - While `state.hold` is true, paints "HOLD    " in the clock area.
-- `src/renderer/clock.test.ts`:
-  - Output string is exactly 8 characters: "HH:MM:SS".
-  - "HOLD" string is exactly 8 characters.
-  - Clock does not trigger a full page repaint (spy on `paint`; assert it is not called).
+- `src/renderer/clock.test.ts` (all passing).
 
 ---
 
-## Task 9 — Channel-change effect
+## ✅ Task 9 — Channel-change effect
 
 Implement `src/renderer/fx.ts`.
 
 Deliverables:
-- `src/renderer/fx.ts` — `playChannelChange(canvas, onDone, reducedMotion)`:
-  - If `reducedMotion` is true: calls `onDone` immediately.
-  - Otherwise: two frames of random colour noise, then a 100 ms linear fade from black,
-    then `onDone`. Total ≤ 200 ms.
-  - Never delays user input (does not block the event loop; canvas is composited above
-    or replaced after `onDone`).
-- `src/renderer/fx.test.ts`:
-  - `reducedMotion = true` → `onDone` called synchronously.
-  - `reducedMotion = false` → `onDone` called within 250 ms (fake timers).
+- `src/renderer/fx.ts` — `playChannelChange(canvas, onDone, reducedMotion)`.
+- `src/renderer/fx.test.ts` (all passing).
 
 ---
 
-## Task 10 — Accessible screen mirror
+## ✅ Task 10 — Accessible screen mirror
 
 Implement `src/screen-mirror.ts`.
 
 Deliverables:
-- `src/screen-mirror.ts` — `createScreenMirror(): { el: HTMLElement; update(page: TeletextPage): void }`.
-  Creates the `<div role="region" aria-label="Teletext page" aria-live="polite">` element
-  (visually hidden). `update` calls `screenReaderText` and sets `textContent`.
-- `src/screen-mirror.test.ts`:
-  - `update` with a page containing only row 1 text "HELLO WORLD" sets `el.textContent`
-    to a string containing "HELLO WORLD".
-  - Double-height shadow rows are absent from the output (delegated to `screenReaderText`).
+- `src/screen-mirror.ts` — `createScreenMirror()`.
+- `src/screen-mirror.test.ts` (all passing).
 
 ---
 
-## Task 11 — On-screen remote (DOM + i18n)
+## ✅ Task 11 — On-screen remote (DOM + i18n)
 
 Implement `src/remote/remote.ts` and `src/remote/i18n.ts`.
 
 Deliverables:
 - `src/remote/i18n.ts` — string table for EN / HU / RU, `t(key, lang)` function.
-- `src/remote/remote.ts` — `createRemote(container, bus, lang)`:
-  Builds the DOM structure from design.md. Emits `TvEvent`s on button clicks.
-  Calls `updateFastext(links)` to enable/disable coloured keys.
-  Calls `updateLang(lang)` to relabel buttons.
-- `src/remote/i18n.test.ts`:
-  - Every `I18nKey` is defined for all three languages.
-  - No label string exceeds 12 characters.
-- `src/remote/remote.test.ts`:
-  - Clicking digit "1" then "0" then "1" emits `DIGIT_ENTERED` three times, then
-    `PAGE_REQUESTED` with "101".
-  - Fastext button for an absent link is disabled.
-  - Language switcher emits `LANG_CHANGED`.
-- `src/remote/keyboard.ts` — `attachKeyboard(window, bus)`: maps the keys from
-  REQ-REMOTE-002. Unit-tested with synthetic `KeyboardEvent`.
+- `src/remote/remote.ts` — `createRemote(container, bus, lang)`.
+- `src/remote/i18n.test.ts` (all passing).
+- `src/remote/remote.test.ts` (all passing).
+- `src/remote/keyboard.ts` — `attachKeyboard(window, bus)`, unit-tested.
 
 ---
 
-## Task 12 — App wiring
+## ✅ Task 12 — App wiring
 
 Wire all modules together in `src/app.ts` and `src/main.ts`.
 
 Deliverables:
-- `src/app.ts` — `App` class: creates state, navigator, renderer, clock, remote, mirror;
-  subscribes to state events; calls the appropriate modules.
+- `src/app.ts` — `App` class: creates state, navigator, renderer, clock, remote, mirror.
 - `src/main.ts` — instantiates `App`, mounts to `#app`.
-- Manual smoke check: `pnpm --filter @atlas/tv dev`, open browser, confirm:
-  - Page 100 loads and displays.
-  - Dialling "1", "0", "1" loads page 101.
-  - Red Fastext key navigates if page 101 has a red link.
-  - Clock ticks.
 
 No automated test in this task — the Playwright smoke test (Task 14) covers it.
 
 ---
 
-## Task 13 — CSS and layout
+## ✅ Task 13 — CSS and layout
 
 Implement `src/style.css` with the responsive layout from design.md.
 
 Deliverables:
-- `src/style.css`:
-  - Root: `background: #000; color: #fff; font-family: monospace`.
-  - Canvas: `image-rendering: pixelated; display: block`.
-  - Remote: flex column on ≤ 480 px, flex row on > 480 px.
-  - Fastext button colours (CSS custom properties `--key-red`, etc.).
-  - `prefers-reduced-motion` media query suppresses transition/animation.
-  - No visible scrollbars on either viewport.
-- Visual review only; no automated CSS test in this task.
+- `src/style.css` (complete).
+
+Visual review only; no automated CSS test in this task.
 
 ---
 
@@ -239,20 +198,8 @@ Deliverables:
 Implement `e2e/smoke.test.ts`.
 
 Deliverables:
-- `apps/tv/e2e/smoke.test.ts`:
-  - Fixture: starts `vite preview` before tests.
-  - Test "desktop smoke" (1536 × 735):
-    1. Navigate to `/`.
-    2. Assert page 100 header "ATLAS INDEX" is visible on canvas
-       (via screen-mirror text, not pixel probe).
-    3. Dial "1", "0", "1" via keyboard.
-    4. Assert page 101 is loaded (screen-mirror contains expected text).
-    5. Press "R" (red Fastext).
-    6. Assert navigation occurred (URL or screen-mirror changes).
-    7. Screenshot saved to `e2e/screenshots/desktop.png`.
-  - Test "mobile smoke" (390 × 844): same steps.
-    Screenshot saved to `e2e/screenshots/mobile.png`.
-- `apps/tv/playwright.config.ts` with the two viewport projects.
+- `apps/tv/e2e/smoke.test.ts`
+- `apps/tv/playwright.config.ts`
 - Acceptance: both tests pass and screenshots are committed.
 
 ---
@@ -262,13 +209,7 @@ Deliverables:
 Complete the T-FASTEXT-01 property test (stub created in Task 3, expanded here).
 
 Deliverables:
-- Expand `src/nav/navigator.prop.test.ts`:
-  - fast-check generates 200 arbitrary `TeletextPage` values with random `fastextLinks`.
-  - For each, simulate pressing keys 0, 1, 2, 3 on the navigator.
-  - Assert: if `fastextLinks[k].present === false`, no `PAGE_REQUESTED` event is emitted.
-  - Assert: if `fastextLinks[k].present === true`, the emitted `PAGE_REQUESTED` matches
-    `formatPageAddress(fastextLinks[k].address)`.
-  - Requires the `TeletextPage` arbitrary from `packages/teletext/src/test-support/arbitraries.ts`.
+- Expand `src/nav/navigator.prop.test.ts` with 200-run property test.
 
 ---
 

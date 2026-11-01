@@ -1,0 +1,33 @@
+DS,Atlas Teletext
+SP,fixtures/150.tti
+PN,15000
+SC,0000
+PS,8000
+RE,0
+CT,30,T
+OL,0,G150      BUILD STATUS            G   
+OL,1,G                                        
+OL,2,C BUILD STATUS                    
+OL,3,G                                        
+OL,4,G Last updated: 1 Nov 2026        
+OL,5,G                                        
+OL,6,C PACKAGES                        
+OL,7,G                                        
+OL,8,B teletext   G B PASS       
+OL,9,B editor     G B PENDING     
+OL,10,B seal       G B PENDING     
+OL,11,G                                        
+OL,12,C APPS                            
+OL,13,G                                        
+OL,14,B tv         G B IN PROGRESS 
+OL,15,B mcp        G B PENDING     
+OL,16,B sandbox    G B PENDING     
+OL,17,G                                        
+OL,18,G                                        
+OL,19,G                                        
+OL,20,G                                        
+OL,21,G                                        
+OL,22,G                                        
+OL,23,G                                        
+OL,24,AIndex BDetails CRefresh GHome    
+FL,100,8FF,8FF,8FF,8FF,100

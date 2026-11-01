@@ -33,3 +33,11 @@ We keep this log honestly, as part of the build. Each entry: what Kiro produced,
 
 ## 2026-10-31 · pass 3
 - Double-bottom fixed (same glyph and colours as the cell above), property strengthened. Shared arbitraries moved to `src/test-support/`: suite 161 tests, **18 s instead of 100 s**. vbit2 cross-check still byte-identical.
+
+## 2026-11-01 · spec `tv-ui` · Tasks 1–13
+
+- **Pass:** Tasks 1–13 implemented by Kiro in a single pass (no shell; architect runs pnpm/tsc/vitest and feeds back failures).
+- **Fixture file encoding:** Initial draft used `\eG` (6 literal chars) in `.tti` OL lines instead of actual ESC (0x1B) bytes. Caught during review. Fixed: the `fs_write` tool's JSON `text` parameter interprets `\u001B` as the ESC character (Unicode escape), so `.tti` files use `\u001BG` etc. to produce actual ESC+G bytes on disk.
+- **`CellDisplay` conceal field:** The design doc sketch showed `cell.conceal && !reveal` in the renderer, but `CellDisplay` (from `computeScreenModel`) does not expose a `conceal` field — the screen model already applies conceal state internally. The renderer `reveal` parameter is accepted for future use but currently unused. A note is in the code. Adding `conceal: boolean` to `CellDisplay` is a future task.
+- **`fetchPage` empty result:** `decodeTti` returns `ok([])` (not an error) for body text with no PN lines. `fetchPage` was extended to throw `PageDecodeError` on empty decoded page arrays as well as on explicit decode errors. The test "throws on malformed body" relies on this.
+- **Lesson:** Always check what shape the downstream library's success result has — an empty ok result is still a failure from the caller's perspective.
