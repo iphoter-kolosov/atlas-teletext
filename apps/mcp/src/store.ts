@@ -26,7 +26,7 @@ const { DatabaseSync } = require("node:sqlite") as {
   DatabaseSync: new (path: string) => DatabaseSyncType;
 };
 
-export type ChannelKind = "main" | "anon";
+export type ChannelKind = "main" | "anon" | "showcase";
 export type ActionState = "pending" | "decided" | "expired" | "broken";
 
 export interface StoredPage {

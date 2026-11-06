@@ -8,7 +8,12 @@
  * which has no /api route) means "no decision for this page", so the TV treats
  * the page as an ordinary page. A network error returns null for the same reason
  * — the page still displays; only the sealed-key behaviour is unavailable.
+ *
+ * Sends the visitor's channel key as `x-atlas-channel` so the lookup resolves in
+ * the visitor's own sandbox (with the server's showcase fallback for the seeds).
  */
+
+import { channelHeaders } from "./channel.js";
 
 export type DecisionMetaState = "unknown" | "pending" | "decided" | "expired" | "broken";
 
@@ -32,7 +37,9 @@ function isDecisionMeta(v: unknown): v is DecisionMeta {
 export async function fetchDecisionMeta(num: string): Promise<DecisionMeta | null> {
   let response: Response;
   try {
-    response = await fetch(`/api/decisions/${encodeURIComponent(num)}`);
+    const headers = channelHeaders();
+    const path = `/api/decisions/${encodeURIComponent(num)}`;
+    response = headers ? await fetch(path, { headers }) : await fetch(path);
   } catch {
     return null; // no backend → ordinary page
   }

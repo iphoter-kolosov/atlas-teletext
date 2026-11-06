@@ -14,6 +14,7 @@ import { CanvasRenderer } from "./renderer/canvas-renderer.js";
 import { paintClock, startClock } from "./renderer/clock.js";
 import { playChannelChange, prefersReducedMotion } from "./renderer/fx.js";
 import { Navigator } from "./nav/navigator.js";
+import { overlayChannelLine } from "./nav/channel-overlay.js";
 import { overlayResultLine } from "./nav/result-overlay.js";
 import { attachKeyboard } from "./remote/keyboard.js";
 import { createRemote } from "./remote/remote.js";
@@ -96,9 +97,14 @@ export class App {
       if (!base) return;
       // Overlay the decision result line (SIGNED / LATER / seal reason) when a
       // press has resolved, so the outcome shows without reloading the page.
-      const page = state.decisionResultText
+      let page = state.decisionResultText
         ? overlayResultLine(base, state.decisionResultText)
         : base;
+      // On the index page, overlay the visitor's sandbox channel key so a judge
+      // can connect their agent to it (mcp-contract REQ-SAFE-011).
+      if (state.currentPageNum === "100") {
+        page = overlayChannelLine(page);
+      }
       const model = computeScreenModel(page);
       this._renderer.paint(model, state.reveal, state.flashPhase);
       // The full paint above overwrites row 0 cols 32–39. Repaint the clock on

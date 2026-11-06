@@ -29,7 +29,7 @@ import { Channels, type ResolvedChannel } from "./channels.js";
 import type { Config } from "./config.js";
 import { validatePageInput } from "./contract.js";
 import { type Result, fail, ok } from "./errors.js";
-import { Store } from "./store.js";
+import { type StoredAction, Store } from "./store.js";
 
 export interface Engine {
   readonly store: Store;
@@ -45,6 +45,8 @@ export function createEngine(config: Config, dbPath = ":memory:"): Engine {
 
 export interface CallContext {
   readonly token?: string;
+  /** The visitor's channel key (header `x-atlas-channel` / MCP `?channel=`). */
+  readonly channelKey?: string;
   readonly sessionId?: string;
   readonly now: number;
 }
@@ -222,7 +224,17 @@ export type DecisionState =
 
 export function readDecision(engine: Engine, actionId: string, ctx: CallContext): DecisionState {
   const channel = engine.channels.resolve(ctx, ctx.now);
-  const stored = engine.store.getAction(channel.id, actionId);
+  // Own channel first; for an anonymous visitor fall back to the showcase so a
+  // seeded decision is readable before they have pressed a key (REQ-SAFE-010).
+  let stored = engine.store.getAction(channel.id, actionId);
+  let serverKey = channel.serverKey;
+  let keyId = channel.keyId;
+  if (!stored && channel.kind === "anon") {
+    const show = engine.channels.showcase(ctx.now);
+    stored = engine.store.getAction(show.id, actionId);
+    serverKey = show.serverKey;
+    keyId = show.keyId;
+  }
   if (!stored) return { state: "unknown" };
 
   if (stored.state === "decided" && stored.chosenKey && stored.decidedAt !== null) {
@@ -237,7 +249,7 @@ export function readDecision(engine: Engine, actionId: string, ctx: CallContext)
     mac: stored.mac,
     keyId: stored.keyId,
   };
-  const broken = isBroken(action, presented, channel.serverKey, channel.keyId, ctx.now);
+  const broken = isBroken(action, presented, serverKey, keyId, ctx.now);
   if (broken === "SEAL_EXPIRED") return { state: "expired" };
   if (broken !== null) return { state: "broken", reason: broken };
   return { state: "pending" };
@@ -260,10 +272,18 @@ export interface DecisionMeta {
  * Metadata the TV needs to post a decision for a displayed page: the actionId to
  * POST, the short seal code shown on the page, and the current state. Returns null
  * when the page carries no decision, so the TV treats it as an ordinary page.
+ *
+ * For an anonymous visitor the lookup is own channel first, then the showcase, so
+ * a seeded decision page carries its metadata even before a visitor has copied it
+ * into their own channel (REQ-SAFE-010).
  */
 export function readDecisionMeta(engine: Engine, num: string, ctx: CallContext): DecisionMeta | null {
   const channel = engine.channels.resolve(ctx, ctx.now);
-  const stored = engine.store.getActionByPage(channel.id, num);
+  let stored = engine.store.getActionByPage(channel.id, num);
+  if (!stored && channel.kind === "anon") {
+    const show = engine.channels.showcase(ctx.now);
+    stored = engine.store.getActionByPage(show.id, num);
+  }
   if (!stored) return null;
 
   const code = shortCode({
@@ -291,6 +311,48 @@ export interface DecisionPressResult {
   readonly body: { state: string; key?: string; reason?: string };
 }
 
+/** Sentinel key that triggers the tamper demo (changes the amount, kills the seal). */
+export const TAMPER_KEY = "tamper";
+
+/**
+ * Copy a showcase decision into the visitor's own channel so a press decides on
+ * their private copy, never on the shared showcase state (REQ-SAFE-012). The demo
+ * seal key is the same for showcase and anon channels, so the copied mac verifies
+ * in the visitor's channel. Idempotent: an existing copy is left untouched.
+ */
+function copyShowcaseActionIfNeeded(
+  engine: Engine,
+  channel: ResolvedChannel,
+  actionId: string,
+  now: number,
+): StoredAction | null {
+  const own = engine.store.getAction(channel.id, actionId);
+  if (own) return own;
+  if (channel.kind !== "anon") return null;
+  const show = engine.channels.showcase(now);
+  const src = engine.store.getAction(show.id, actionId);
+  if (!src) return null;
+  const copy: StoredAction = {
+    ...src,
+    channelId: channel.id,
+    state: "pending",
+    chosenKey: null,
+    decidedAt: null,
+  };
+  engine.store.putAction(copy);
+  // Also copy the decision page so the visitor's channel can render it standalone.
+  for (const sub of engine.store.getPageSubpages(show.id, src.pageNum ?? "")) {
+    engine.store.putPage({
+      channelId: channel.id,
+      num: sub.num,
+      subpage: sub.subpage,
+      tti: sub.tti,
+      expiry: engine.channels.expiryFor(channel, now),
+    });
+  }
+  return copy;
+}
+
 export function pressDecisionKey(
   engine: Engine,
   actionId: string,
@@ -298,17 +360,31 @@ export function pressDecisionKey(
   ctx: CallContext,
 ): DecisionPressResult {
   const channel = engine.channels.resolve(ctx, ctx.now);
-  const stored = engine.store.getAction(channel.id, actionId);
+
+  // A showcase decision is copied into the visitor's channel on first touch, so
+  // the press (and any tamper) acts on a private copy; other visitors still see
+  // the showcase page undecided (REQ-SAFE-012).
+  let stored = copyShowcaseActionIfNeeded(engine, channel, actionId, ctx.now);
+  if (!stored) stored = engine.store.getAction(channel.id, actionId);
   if (!stored) return { status: 404, body: { state: "unknown" } };
 
+  // Tamper demo (REQ-SAFE-013): change the amount on the visitor's own copy, then
+  // re-verify so the old seal dies with SEAL_FIELD_CHANGED. Nothing is recorded.
+  if (key === TAMPER_KEY) {
+    engine.store.setActionAmount(channel.id, actionId, (stored.amount ?? 0) + 1);
+    const tampered = engine.store.getAction(channel.id, actionId);
+    if (!tampered) return { status: 404, body: { state: "unknown" } };
+    const action = toAction(tampered);
+    const presented = sealOf(stored); // the ORIGINAL seal, bound to the old amount
+    const broken = isBroken(action, presented, channel.serverKey, channel.keyId, ctx.now);
+    return {
+      status: 400,
+      body: { state: "rejected", reason: broken ?? "SEAL_FIELD_CHANGED" },
+    };
+  }
+
   const action = toAction(stored);
-  const presented = {
-    actionId: stored.actionId,
-    pageVersion: stored.pageVersion,
-    expiry: stored.expiry,
-    mac: stored.mac,
-    keyId: stored.keyId,
-  };
+  const presented = sealOf(stored);
   const usedSet = engine.store.usedSet(channel.id);
   const result = verify(action, presented, channel.serverKey, channel.keyId, ctx.now, usedSet);
 
@@ -335,6 +411,16 @@ export function pressDecisionKey(
   return { status: 200, body: { state: "decided", key } };
 }
 
+function sealOf(stored: StoredAction) {
+  return {
+    actionId: stored.actionId,
+    pageVersion: stored.pageVersion,
+    expiry: stored.expiry,
+    mac: stored.mac,
+    keyId: stored.keyId,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // page read (TV HTTP GET /api/pages/:num)
 // ---------------------------------------------------------------------------
@@ -342,7 +428,13 @@ export function pressDecisionKey(
 export function readPageTti(engine: Engine, num: string, ctx: CallContext): string | null {
   engine.channels.sweep(ctx.now);
   const channel = engine.channels.resolve(ctx, ctx.now);
-  const subpages = engine.store.getPageSubpages(channel.id, num);
+  let subpages = engine.store.getPageSubpages(channel.id, num);
+  // Anonymous visitor: own channel first, then the read-only showcase channel
+  // (REQ-SAFE-010), so the seed pages 100/101/150/199 are always visible.
+  if (subpages.length === 0 && channel.kind === "anon") {
+    const show = engine.channels.showcase(ctx.now);
+    subpages = engine.store.getPageSubpages(show.id, num);
+  }
   if (subpages.length === 0) return null;
   return subpages.map((p) => p.tti).join("");
 }
@@ -372,21 +464,29 @@ function toAction(stored: {
 // ---------------------------------------------------------------------------
 
 /**
- * Seed the store with pages in the main channel (the TV reads it locally without
- * a token), so the stand never starts empty.
+ * Seed the store with pages in the read-only showcase channel. Anyone may read
+ * the showcase (anon visitors fall back to it), nobody may write to it through
+ * the API (REQ-SAFE-009/010), so the stand never starts empty for a public
+ * visitor with no token.
  */
 export function seedPages(engine: Engine, pages: readonly TeletextPage[], now: number): void {
-  const channel = engine.channels.resolve({ token: engine.config.mainChannelToken }, now);
+  const channel = engine.channels.showcase(now);
   for (const page of pages) {
     const num = formatPageAddress(page.address);
-    storePage(engine, channel, num, page, now);
+    engine.store.putPage({
+      channelId: channel.id,
+      num,
+      subpage: page.address.subpage,
+      tti: encodeTti(page),
+      expiry: null,
+    });
   }
 }
 
 /**
- * Store a sealed action in the main channel (so a key press on a seeded decision
- * page verifies against a real seal). `pageNum` links the action to the page the
- * TV displays, so a key press there can resolve the actionId.
+ * Store a sealed action in the showcase channel (so a key press on a seeded
+ * decision page copies it into the visitor's channel and verifies against a real
+ * seal). `pageNum` links the action to the page the TV displays.
  */
 export function seedAction(
   engine: Engine,
@@ -395,7 +495,7 @@ export function seedAction(
   now: number,
   pageNum: string | null = null,
 ): void {
-  const channel = engine.channels.resolve({ token: engine.config.mainChannelToken }, now);
+  const channel = engine.channels.showcase(now);
   engine.store.putAction({
     channelId: channel.id,
     actionId: action.actionId,
@@ -415,16 +515,15 @@ export function seedAction(
 }
 
 /**
- * Build the three demo seed pages: 100 (index) and 101 (a decision) through the
- * editor, and 150 (build status) built directly. Returns the sealed demo action
- * so the caller can store it, letting a key press on 101 succeed. The 101 page is
- * stamped with the seal code and the action's page number is reported so the
- * caller can seed the page→action link.
+ * Build the demo seed pages: 100 (index), 101 (a decision), 150 (build status)
+ * and 199 ("Connect your agent"). The 101 decision is sealed with the DEMO key
+ * (so it lives in the showcase and a visitor's copy verifies), stamped with its
+ * seal code, and its page number reported so the caller can seed the link.
  */
 export function demoSeedPages(
   now: number,
-  mainKey: Uint8Array,
-  mainKeyId: string,
+  demoKey: Uint8Array,
+  demoKeyId: string,
 ): {
   pages: TeletextPage[];
   action: SealableAction;
@@ -467,7 +566,7 @@ export function demoSeedPages(
       ],
     },
   };
-  const s = seal(action, mainKey, mainKeyId);
+  const s = seal(action, demoKey, demoKeyId);
   const result = runDesk([event], policy, now);
   const deskPages: TeletextPage[] = result.ok
     ? [...result.value.pages]
@@ -477,7 +576,7 @@ export function demoSeedPages(
   const stamped = deskPages.map((p) =>
     formatPageAddress(p.address) === decisionNum ? stampSealCode(p, shortCode(s)) : p,
   );
-  const pages = [...stamped, build150Page()];
+  const pages = [...stamped, build150Page(), build199Page()];
   return { pages, action, seal: s, pageNum: decisionNum };
 }
 
@@ -498,6 +597,40 @@ export function build150Page(): TeletextPage {
     [14, " tv        IN PROGRESS"],
     [15, " mcp       PASS"],
     [16, " sandbox   PENDING"],
+  ];
+  for (const [row, text] of lines) {
+    builder.row(row);
+    mustOk(builder.text(text.slice(0, 40)));
+  }
+  return builder.build();
+}
+
+/**
+ * Build page 199 "Connect your agent": the public MCP address and the config
+ * lines a judge pastes into their own Kiro. Every row is kept under 40 cells so
+ * it is a valid Level 1 page (REQ-MCP-008).
+ */
+export function build199Page(): TeletextPage {
+  const builder = new PageBuilder(1, 0x99, 0); // 199
+  builder.cycleTime(30);
+  builder.row(0);
+  mustOk(builder.text("199  CONNECT YOUR AGENT"));
+  const lines: [number, string][] = [
+    [2, "CONNECT YOUR AGENT"],
+    [4, "Your channel is shown on page 100."],
+    [5, "Point your agent at the URL below"],
+    [6, "with your channel key, then publish."],
+    [8, "MCP (streamable HTTP):"],
+    [9, " teletext.ihor.work/mcp?channel=KEY"],
+    [11, "kiro mcp config:"],
+    [12, " \"atlas\": {"],
+    [13, "  \"transport\": \"http\","],
+    [14, "  \"url\":"],
+    [15, "  \"https://teletext.ihor.work/mcp"],
+    [16, "   ?channel=KEY\""],
+    [17, " }"],
+    [19, "Pages you publish appear on this TV."],
+    [20, "Sandbox only: no real money moves."],
   ];
   for (const [row, text] of lines) {
     builder.row(row);

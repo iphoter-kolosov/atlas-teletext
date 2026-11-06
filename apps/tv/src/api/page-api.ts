@@ -4,8 +4,14 @@
  *
  * Errors: PageNotFoundError (404) | PageDecodeError (bad body or no pages)
  * No silent fallbacks; errors carry a reason.
+ *
+ * Sends the visitor's channel key as `x-atlas-channel` so an anonymous visitor
+ * reads their own sandbox channel (falling back to the read-only showcase on the
+ * server). In a non-browser context (tests) there is no key and the request is a
+ * plain `fetch(url)`.
  */
 import { type TeletextPage, decodeTti } from "@atlas/teletext";
+import { channelHeaders } from "./channel.js";
 
 export class PageNotFoundError extends Error {
   readonly code = "PAGE_NOT_FOUND" as const;
@@ -36,7 +42,10 @@ export class PageDecodeError extends Error {
  * @throws PageDecodeError on malformed response body or body with no pages
  */
 export async function fetchPage(num: string): Promise<TeletextPage[]> {
-  const response = await fetch(`/api/pages/${num}`);
+  const headers = channelHeaders();
+  const response = headers
+    ? await fetch(`/api/pages/${num}`, { headers })
+    : await fetch(`/api/pages/${num}`);
 
   if (response.status === 404) {
     throw new PageNotFoundError(num);

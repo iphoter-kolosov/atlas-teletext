@@ -2,18 +2,43 @@
  * channels.ts — demo safety: resolution, isolation, limits, TTL, token.
  *
  * - Resolution: a valid main-channel token → the main channel; anything else is
- *   bound to an anonymous channel keyed by session/connection id.
+ *   bound to an anonymous channel keyed by the visitor's channel key (header
+ *   `x-atlas-channel` / MCP `?channel=`) or, failing that, the session id.
+ * - Showcase: a single read-only channel (`show`) holds the seed pages. Anyone
+ *   may read it; nobody may write to it through the API (REQ-SAFE-009).
+ * - Fallback read: an anonymous visitor reads their own channel first, then the
+ *   showcase channel, so the seed pages are always visible (REQ-SAFE-010).
  * - Isolation: every store query is scoped by channelId (no cross-channel read).
  * - Limits: per-channel page count + byte size + subpages, and a token-bucket
  *   rate limit. Over-limit → LIMIT_EXCEEDED, never a crash.
  * - TTL: anon pages carry expiry = now + TTL; swept on read.
  * - Keys: the main and demo seal keys are distinct; demo channels never use the
  *   main key. No outbound network calls anywhere.
+ *
+ * Channel keys (REQ-SAFE-011) are NOT secrets of value: they grant access only
+ * to that one anonymous sandbox channel, whose pages expire by TTL and are
+ * subject to the per-channel limits. They identify a sandbox, they do not
+ * authorise anything on the owner's real (main) channel.
  */
 
 import type { Config } from "./config.js";
 import { type ContractError, type Result, fail, ok } from "./errors.js";
 import type { ChannelKind, Store } from "./store.js";
+
+/** Fixed id of the read-only showcase channel that holds the seed pages. */
+export const SHOWCASE_CHANNEL_ID = "show";
+
+/**
+ * Unambiguous channel-key alphabet (REQ-SAFE-011): no 0/O, 1/I/L, so a key read
+ * off a screen cannot be mistyped. Keys are 4–6 of these characters.
+ */
+export const CHANNEL_KEY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+const CHANNEL_KEY_RE = new RegExp(`^[${CHANNEL_KEY_ALPHABET}]{4,6}$`);
+
+/** True if `key` is a well-formed channel key (4–6 chars, unambiguous alphabet). */
+export function isValidChannelKey(key: string): boolean {
+  return CHANNEL_KEY_RE.test(key);
+}
 
 export interface ResolvedChannel {
   readonly id: string;
@@ -27,6 +52,12 @@ export interface ResolvedChannel {
 export interface ChannelRequest {
   /** The main-channel token, if provided. */
   readonly token?: string;
+  /**
+   * The visitor's channel key (header `x-atlas-channel`, or MCP `?channel=`).
+   * When present and well-formed it names the anonymous channel to bind to, so a
+   * judge's agent and the TV they watch share one sandbox.
+   */
+  readonly channelKey?: string;
   /** Session (HTTP) or connection (streamable HTTP) id, or "local" for stdio. */
   readonly sessionId?: string;
 }
@@ -42,10 +73,30 @@ export class Channels {
     this.store = store;
   }
 
+  /** The id of the anonymous channel a request binds to (key first, then session). */
+  anonChannelId(req: ChannelRequest): string {
+    if (req.channelKey !== undefined && isValidChannelKey(req.channelKey)) {
+      return `anon:${req.channelKey}`;
+    }
+    return `anon:${req.sessionId ?? "anon"}`;
+  }
+
+  /** Ensure and return the read-only showcase channel (demo seal key). */
+  showcase(now: number): ResolvedChannel {
+    this.store.ensureChannel(SHOWCASE_CHANNEL_ID, "showcase", now);
+    return {
+      id: SHOWCASE_CHANNEL_ID,
+      kind: "showcase",
+      serverKey: this.config.demoKey,
+      keyId: this.config.demoKeyId,
+      ttlMs: null,
+    };
+  }
+
   /**
    * Resolve a request to a channel. A valid token → the main channel; otherwise an
-   * anonymous channel keyed by sessionId (defaulting to "anon" when none given).
-   * A main-channel WRITE without the token is refused by `requireWrite`.
+   * anonymous channel keyed by channel key or sessionId. A main-channel WRITE
+   * without the token is refused by resolving to an anon channel instead.
    */
   resolve(req: ChannelRequest, now: number): ResolvedChannel {
     if (req.token !== undefined && req.token === this.config.mainChannelToken) {
@@ -59,7 +110,7 @@ export class Channels {
         ttlMs: null,
       };
     }
-    const id = `anon:${req.sessionId ?? "anon"}`;
+    const id = this.anonChannelId(req);
     this.store.ensureChannel(id, "anon", now);
     return {
       id,

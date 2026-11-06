@@ -7,11 +7,16 @@
  */
 
 export type { Config } from "./config.js";
-export { defaultConfig } from "./config.js";
+export { defaultConfig, MissingSecretError } from "./config.js";
 export type { ContractError, ContractErrorCode, Result } from "./errors.js";
 export { ok, fail } from "./errors.js";
 export { validatePageInput } from "./contract.js";
-export { Channels } from "./channels.js";
+export {
+  Channels,
+  SHOWCASE_CHANNEL_ID,
+  CHANNEL_KEY_ALPHABET,
+  isValidChannelKey,
+} from "./channels.js";
 export type { ResolvedChannel, ChannelRequest } from "./channels.js";
 export { Store } from "./store.js";
 export type { StoredPage, StoredAction, ChannelKind, ActionState } from "./store.js";
@@ -24,6 +29,7 @@ export {
   type PublishPageOutput,
   type RequestDecisionInput,
   type RequestDecisionOutput,
+  TAMPER_KEY,
   createEngine,
   publishPage,
   requestDecision,
@@ -35,6 +41,7 @@ export {
   seedAction,
   demoSeedPages,
   build150Page,
+  build199Page,
 } from "./engine.js";
 export { createApiHandler } from "./http.js";
 export { buildMcpServer } from "./tools.js";

@@ -165,6 +165,68 @@ error or a 404 from the fixture server) (REQ-HTTP-003).
 
 ---
 
+## Real-run hardening (added 2026-11-06)
+
+## [x] T-HARD-01 — Secrets: no defaults in production (REQ-SAFE-008)
+
+- `config.ts`: read `ATLAS_MAIN_TOKEN` / `ATLAS_MAIN_KEY` / `ATLAS_DEMO_KEY` from env; in
+  `NODE_ENV=production`, throw `MissingSecretError` naming the missing var(s). Derive keys with SHA-256 of the
+  seed. Keep dev defaults only outside production.
+
+**Depends on:** T-SETUP-01
+
+---
+
+## [x] T-HARD-02 — Showcase channel + anonymous fallback (REQ-SAFE-009/010)
+
+- `store.ts`: add `showcase` channel kind.
+- `channels.ts`: a read-only `show` channel; `showcase()`, `anonChannelId()`, channel-key validation.
+- `engine.ts`: seed into the showcase; `readPageTti` / `readDecision` / `readDecisionMeta` fall back own → show.
+
+**Depends on:** T-CH-01
+
+---
+
+## [x] T-HARD-03 — Channel keys on the TV (REQ-SAFE-011)
+
+- `apps/tv/src/api/channel.ts`: random 4–6 char key (unambiguous alphabet) in `sessionStorage`,
+  `channelHeaders()` adds `x-atlas-channel`.
+- `page-api.ts` / `decision-api.ts` / `keys-api.ts`: send the header.
+- Remote panel shows "Your channel: KEY"; page 100 overlays the key (`nav/channel-overlay.ts`).
+
+**Depends on:** T-HARD-02
+
+---
+
+## [x] T-HARD-04 — Per-session streamable HTTP + request-only binding (REQ-MCP-007/SAFE-014)
+
+- `server.ts`: one transport + one server per MCP session; `sessionIdGenerator` set; session map; close/DELETE
+  cleanup; idle reaper; session cap. Binding (`token`, `channelKey`) read only from the request; the
+  main-channel token is never injected. Export `startStand()`.
+
+**Depends on:** T-TRANSPORT-01, T-HARD-02
+
+---
+
+## [x] T-HARD-05 — Showcase decision copy + tamper demo (REQ-SAFE-012/013)
+
+- `engine.ts`: `pressDecisionKey` copies a showcase decision into the visitor's channel on first touch and
+  decides there; `key === "tamper"` mutates the copy's amount and re-verifies → `SEAL_FIELD_CHANGED`.
+- Page 199 "Connect your agent" (REQ-MCP-008).
+
+**Depends on:** T-HARD-02
+
+---
+
+## [x] T-HARD-06 — End-to-end HTTP test (REQ-TEST-006)
+
+- `test/e2e.http.test.ts`: `startStand` on a free port + temp DB, real SDK client over streamable HTTP. Cover
+  every bullet in REQ-TEST-006.
+
+**Depends on:** T-HARD-04, T-HARD-05
+
+---
+
 ## Dependency summary
 
 ```
@@ -181,4 +243,11 @@ T-SETUP-01
                     └── T-TRANSPORT-01 (+ T-TOOL-03)
                         └── T-FULL-01
 T-TV-01 ← T-HTTP-02
+
+T-HARD-01 ← T-SETUP-01
+T-HARD-02 ← T-CH-01
+T-HARD-03 ← T-HARD-02
+T-HARD-04 ← T-TRANSPORT-01, T-HARD-02
+T-HARD-05 ← T-HARD-02
+T-HARD-06 ← T-HARD-04, T-HARD-05
 ```

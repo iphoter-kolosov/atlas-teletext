@@ -6,6 +6,11 @@
  *   POST /api/decisions/:id   → colour-key press with a seal check
  *   /<anything>               → static files from the built TV (../tv/dist)
  *
+ * Channel binding: a `Bearer` token selects the owner's main channel; the
+ * `x-atlas-channel` header selects an anonymous sandbox channel by its visitor
+ * key (REQ-SAFE-010/011). With neither, the visitor falls back to the session
+ * cookie, then to the read-only showcase channel on read.
+ *
  * The decision POST re-runs the seal verification against the stored action and
  * returns the SealReason on failure (409 already-used, 410 expired, 400 else).
  * The decision GET lets the TV map a displayed page to the action it must post,
@@ -16,6 +21,7 @@ import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import {
+  type CallContext,
   type Engine,
   pressDecisionKey,
   readDecisionMeta,
@@ -56,6 +62,24 @@ function tokenFrom(req: IncomingMessage): string | undefined {
   return undefined;
 }
 
+/** The visitor's channel key from the `x-atlas-channel` header, if present. */
+function channelKeyFrom(req: IncomingMessage): string | undefined {
+  const raw = req.headers["x-atlas-channel"];
+  if (typeof raw === "string" && raw.length > 0) return raw;
+  if (Array.isArray(raw) && raw.length > 0) return raw[0];
+  return undefined;
+}
+
+/** Build the call context for a TV HTTP request (token + channel key + session). */
+function contextFrom(req: IncomingMessage, now: number): CallContext {
+  return {
+    token: tokenFrom(req),
+    channelKey: channelKeyFrom(req),
+    sessionId: sessionIdFrom(req),
+    now,
+  };
+}
+
 export interface HttpOptions {
   readonly engine: Engine;
   /** Absolute path to the built TV (…/apps/tv/dist), or null to skip static serving. */
@@ -78,7 +102,7 @@ export function createApiHandler(opts: HttpOptions) {
     // GET /api/pages/:num
     const pageMatch = /^\/api\/pages\/([^/]+)$/.exec(path);
     if (pageMatch && req.method === "GET") {
-      const ctx = { token: tokenFrom(req), sessionId: sessionIdFrom(req), now: now() };
+      const ctx = contextFrom(req, now());
       const tti = readPageTti(opts.engine, decodeURIComponent(pageMatch[1] ?? ""), ctx);
       if (tti === null) {
         res.writeHead(404, { "content-type": "text/plain" });
@@ -94,7 +118,7 @@ export function createApiHandler(opts: HttpOptions) {
 
     // GET /api/decisions/:num — decision metadata for a displayed page.
     if (decMatch && req.method === "GET") {
-      const ctx = { token: tokenFrom(req), sessionId: sessionIdFrom(req), now: now() };
+      const ctx = contextFrom(req, now());
       const meta = readDecisionMeta(opts.engine, decodeURIComponent(decMatch[1] ?? ""), ctx);
       if (meta === null) {
         res.writeHead(404, { "content-type": "application/json" });
@@ -117,7 +141,7 @@ export function createApiHandler(opts: HttpOptions) {
         res.end(JSON.stringify({ state: "rejected", reason: "BAD_BODY" }));
         return true;
       }
-      const ctx = { token: tokenFrom(req), sessionId: sessionIdFrom(req), now: now() };
+      const ctx = contextFrom(req, now());
       const result = pressDecisionKey(opts.engine, decodeURIComponent(decMatch[1] ?? ""), key, ctx);
       res.writeHead(result.status, { "content-type": "application/json" });
       res.end(JSON.stringify(result.body));

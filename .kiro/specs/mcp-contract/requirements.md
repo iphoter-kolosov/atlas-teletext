@@ -160,3 +160,75 @@ non-G0 character returns row/column/character; a bad magazine returns the telete
 ### REQ-TEST-005
 Safety tests SHALL cover: anonymous channel isolation, a size-limit rejection, a rate-limit rejection, page
 expiry, and that a main-channel write without a token is refused.
+
+---
+
+## 7. Real-run hardening (added 2026-11-06 after the architect connected a real client)
+
+The unit and contract suite was green, but starting the real server and connecting a real SDK client over
+streamable HTTP surfaced four defects the in-process tests could not see. These requirements close them.
+
+### REQ-SAFE-008 — No default secrets in a real run
+THE SYSTEM SHALL read the main-channel token and the two seal-key seeds from the environment
+(`ATLAS_MAIN_TOKEN`, `ATLAS_MAIN_KEY`, `ATLAS_DEMO_KEY`). WHEN `NODE_ENV=production`, THE SYSTEM SHALL refuse to
+start — with a clear error naming the missing variable(s) — if any of the three is absent. Seal keys SHALL be
+derived with SHA-256 of the secret (not a reversible byte smear). Dev defaults exist ONLY for tests and local
+runs. (The repository will be public; a known token or key must never ship.)
+
+### REQ-SAFE-009 — Read-only showcase channel
+THE SYSTEM SHALL hold the seed pages (100, 101, 150, 199) in a single read-only `showcase` channel. Anyone MAY
+read the showcase; nobody MAY write to it through the API. This replaces seeding into the owner's main channel,
+which anonymous callers may not read (REQ-SAFE-006), so a public visitor with no token sees the stand's content.
+
+### REQ-SAFE-010 — Anonymous page lookup order
+WHEN an anonymous visitor reads a page or a decision, THE SYSTEM SHALL look in the visitor's own channel first,
+then fall back to the `showcase` channel. The owner's main channel is never part of an anonymous read path.
+
+### REQ-SAFE-011 — Per-visitor channel key
+Each TV visitor SHALL be issued a channel key: random, 4 to 6 characters from an unambiguous alphabet (no
+0/O, 1/I/L), kept in `sessionStorage`, sent on every API call as the header `x-atlas-channel`, and shown to the
+visitor as "Your channel: 4F2A" on page 100 and in the remote panel. A judge connecting their agent to
+`…/mcp?channel=4F2A` binds that MCP session to the same anonymous channel, so pages the agent publishes appear
+on the TV the judge is watching. Channel keys are NOT secrets of value: they grant access only to that one
+anonymous sandbox, whose pages expire by TTL and are subject to the size/rate limits; they authorise nothing on
+the main channel.
+
+### REQ-SAFE-012 — Showcase decisions are decided on a private copy
+WHEN a visitor presses a colour key on a showcase decision, THE SYSTEM SHALL NOT change shared showcase state.
+The first press SHALL copy the action and its seal into the visitor's own channel and decide there, so visitors
+never see each other's result and a second visitor still sees the showcase decision undecided.
+
+### REQ-SAFE-013 — Tamper demo on the copy
+THE SYSTEM SHALL provide a demo press (key `tamper`) that changes the amount on the visitor's own copy of a
+decision and re-verifies, so the old seal dies with `SEAL_FIELD_CHANGED` and the visitor sees the seal break.
+The tamper acts only on the visitor's copy; other visitors are unaffected.
+
+### REQ-MCP-007 — One transport + one server per MCP session
+THE SYSTEM SHALL create one `StreamableHTTPServerTransport` and one `McpServer` per MCP session (not one reused
+stateless transport, which SDK 1.32 rejects with HTTP 500 on the `notifications/initialized` POST).
+`sessionIdGenerator` SHALL be set; sessions SHALL be kept in a map keyed by the generated session id, removed on
+close/DELETE, reaped after an idle timeout, and capped at a configured maximum (over the cap → a clear error,
+never a crash).
+
+### REQ-MCP-008 — "Connect your agent" page (199)
+THE SYSTEM SHALL publish a page 199 "Connect your agent" that shows the public MCP address and the config lines
+a judge pastes into their own Kiro, as a real Level 1 page with every row under 40 cells.
+
+### REQ-SAFE-014 — The MCP channel comes only from the request
+THE SYSTEM SHALL derive the MCP call's channel ONLY from the request: a `Bearer` token selects the owner's main
+channel; a `?channel=KEY` query binds to that anonymous sandbox; with neither, the caller is anonymous in their
+own channel. THE SYSTEM SHALL NEVER inject the main-channel token for anonymous callers (the former `/mcp`
+default, which let every visitor write the owner's channel — breaking REQ-SAFE-002/006).
+
+---
+
+## 8. End-to-end test
+
+### REQ-TEST-006
+An end-to-end test (`test/e2e.http.test.ts`) SHALL start the real HTTP server on a free port with a temp
+database and drive it with the real SDK client over streamable HTTP. It SHALL cover: connect; list tools;
+`publish_page`; a row over 40 cells and a non-G0 character each return the fixing message; `request_decision`;
+`read_decision`; another visitor cannot read or press a private decision; a page published with `?channel=X` is
+readable with header `x-atlas-channel: X` and not with another key; an anonymous write to main is refused; with
+the Bearer token a main write works; showcase pages are readable by anyone; a press on a showcase decision is
+isolated per visitor; a changed amount kills the seal; a seal is used once.

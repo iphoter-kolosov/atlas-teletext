@@ -5,9 +5,14 @@
  * Language switcher (REQ-I18N-003): fixed order RU · EN · HU.
  * The CURRENT language is NOT shown as a button; only the other two languages
  * appear as buttons (labels: "RU", "EN", "HU" — not localised native names).
+ *
+ * Channel label (mcp-contract REQ-SAFE-011): the remote panel shows the visitor's
+ * sandbox channel key — "Your channel: 4F2A" — so a judge can connect their agent
+ * to `…/mcp?channel=<key>` and see its pages appear on this TV.
  */
 import type { FastextLink, TeletextPage } from "@atlas/teletext";
 import type { TvStateBus } from "../state/tv-state.js";
+import { getChannelKey } from "../api/channel.js";
 import { type I18nKey, type Lang, t } from "./i18n.js";
 
 const FASTEXT_COLOURS = ["red", "green", "yellow", "cyan"] as const;
@@ -145,10 +150,24 @@ export class Remote {
       langRow.appendChild(btn);
     }
 
+    // --- Channel label: "Your channel: 4F2A" (mcp-contract REQ-SAFE-011) ---
+    const channelRow = document.createElement("div");
+    channelRow.className = "remote__channel";
+    const channelKey = getChannelKey();
+    if (channelKey) {
+      channelRow.textContent = `Your channel: ${channelKey}`;
+      channelRow.setAttribute("data-channel", channelKey);
+      channelRow.setAttribute(
+        "title",
+        "Connect your agent to /mcp?channel=" + channelKey + " to publish onto this TV",
+      );
+    }
+
     el.appendChild(fastextRow);
     el.appendChild(digitPad);
     el.appendChild(navRow);
     el.appendChild(langRow);
+    el.appendChild(channelRow);
 
     container.appendChild(el);
 

@@ -37,15 +37,15 @@ agent (Kiro)                         TV browser
 ```
 apps/mcp/
   src/
-    server.ts       boots the one-port stand: /api + /mcp (streamable HTTP) + static TV
+    server.ts       boots the one-port stand: /api + /mcp (streamable HTTP) + static TV; exports startStand()
     stdio.ts        boots the stdio MCP transport for a local Kiro
     tools.ts        registers the three MCP tools on an McpServer; input schemas
     engine.ts       publish_page / request_decision / read_decision / press / read-page as pure fns
     http.ts         GET /api/pages/:num, POST /api/decisions/:id, static serving (for apps/tv)
     contract.ts     validatePageInput(): schema + teletext checks → structured errors
-    channels.ts     channel resolution, isolation, size/rate limits, TTL, main-channel token
+    channels.ts     channel resolution, isolation, size/rate limits, TTL, main-channel token, showcase
     store.ts        SQLite access (node:sqlite DatabaseSync), one file, resettable
-    config.ts       limits, TTLs, keys (demo key ≠ main key), token
+    config.ts       limits, TTLs, keys (demo key ≠ main key), token, secret enforcement
     errors.ts       structured error type shared by tools + HTTP
     index.ts        public entry (for tests / embedding)
   test/
@@ -57,6 +57,7 @@ apps/mcp/
     full-path.contract.test.ts        publish → press key → read
     seal-dies.contract.test.ts        amount changed after publishing
     safety.contract.test.ts           isolation / size / rate / TTL / token
+    e2e.http.test.ts                  real server + real SDK client over streamable HTTP
   README.md         "connect your Kiro in one minute"
   package.json
   tsconfig.json
@@ -84,15 +85,18 @@ Reasons:
 
 Schema (one file):
 ```
-channels(id TEXT PRIMARY KEY, kind TEXT /* 'main' | 'anon' */, createdAt INTEGER)
+channels(id TEXT PRIMARY KEY, kind TEXT /* 'main' | 'anon' | 'showcase' */, createdAt INTEGER)
 pages(channelId TEXT, num TEXT, subpage INTEGER, tti TEXT, expiry INTEGER,
       PRIMARY KEY(channelId, num, subpage))
 actions(channelId TEXT, actionId TEXT, kind TEXT, amount INTEGER, currency TEXT,
         recipient TEXT, pageVersion INTEGER, expiry INTEGER, mac TEXT, keyId TEXT,
-        state TEXT /* pending|decided|expired|broken */, chosenKey TEXT, decidedAt INTEGER,
+        state TEXT /* pending|decided|expired|broken */, chosenKey TEXT, decidedAt INTEGER, pageNum TEXT,
         PRIMARY KEY(channelId, actionId))
 used_seals(channelId TEXT, actionId TEXT, usedAt INTEGER, PRIMARY KEY(channelId, actionId))
 ```
+
+The `showcase` channel kind is new (REQ-SAFE-009). The existing columns carry the seed pages and the seed
+decision; no migration is needed because the store is reset by deleting the file.
 
 ---
 
@@ -127,95 +131,122 @@ Flow: resolve channel (token → main, else anon) → rate check → `validatePa
 page (with TTL for anon) → return `{ num, subpages }`.
 
 ### `request_decision`
-Input: the `SealableAction` fields (`actionId, kind, amount, currency, recipient, pageVersion, expiry`) plus
-`prompt` and `options` (≤ 4 coloured labels) and channel token.
+Input: the `SealableAction` fields plus `prompt` and `options` (≤ 4 coloured labels).
 Flow: validate as an editor decision event → `seal(action, serverKey(channel), keyId)` → `@atlas/editor` lays
-the decision onto its 1xx page (options on row 24, Fastext links set) → store action (`state=pending`) + page →
-return `{ num, sealCode }`.
+the decision onto its 1xx page → store action (`state=pending`) + page → return `{ num, sealCode }`.
 
 ### `read_decision`
-Input: `{ actionId }`.
-Flow: load action in the caller's channel → compute live state:
-- not found → `{ state: "unknown" }`.
-- decided → `{ state: "decided", key, decidedAt }`.
-- `isBroken(...)` = `SEAL_EXPIRED` → `{ state: "expired" }`; other non-null → `{ state: "broken", reason }`.
-- else → `{ state: "pending" }`.
-Never a bare boolean (REQ-MCP-005).
+Input: `{ actionId }`. Flow: load the action in the caller's channel (anon falls back to showcase) → compute
+live state: unknown / decided / expired (`SEAL_EXPIRED`) / broken / pending. Never a bare boolean (REQ-MCP-005).
 
 ---
 
 ## `http.ts` — TV API + static
 
+Channel binding on every request: a `Bearer` token → the owner's main channel; the `x-atlas-channel` header →
+an anonymous sandbox channel by its visitor key; else the session cookie, then the showcase on read.
+
 ### `GET /api/pages/:num`
-Resolve channel (TV uses main locally via the Bearer token; demo visitors get an anon channel via a session id)
-→ sweep expired → read stored subpages → concatenate their `.tti` → return `text/plain`. `404` when absent, so
-the TV's existing `PageNotFoundError` path fires and it falls back to fixtures (REQ-HTTP-003). Byte-compatible
-with `apps/tv/src/api/page-api.ts`.
+Resolve channel → sweep expired → read own channel's subpages; for an anonymous visitor, if empty, read the
+showcase channel (REQ-SAFE-010) → concatenate `.tti` → `text/plain`. `404` when absent, so the TV's
+`PageNotFoundError` path fires and it falls back to fixtures (REQ-HTTP-003).
 
 ### `POST /api/decisions/:id`
-Body `{ key }`. Flow: load the stored action → rebuild it → `verify(action, seal, serverKey, keyId, now,
-usedSet)`:
-- ok → `markSealUsed` (atomic) + `recordDecision`, return `200` with the decision state.
-- fail → `409` `SEAL_ALREADY_USED` / `410` `SEAL_EXPIRED` / `400` else, with `{ reason }`; record nothing.
+Body `{ key }`. For a showcase decision the action is copied into the visitor's own channel on first touch
+(REQ-SAFE-012), then `verify(...)` runs against the visitor's channel:
+- ok → `markSealUsed` (atomic) + `recordDecision`, `200`.
+- fail → `409` `SEAL_ALREADY_USED` / `410` `SEAL_EXPIRED` / `400` else, `{ reason }`; record nothing.
+- `key === "tamper"` (REQ-SAFE-013) → change the amount on the visitor's copy, re-verify, return `400`
+  `SEAL_FIELD_CHANGED`; records nothing and leaves other visitors' copies untouched.
 
 ### static
-Any non-`/api`, non-`/mcp` GET is served from `../tv/dist` (the built TV), with a path-traversal guard and an
-index.html fallback. This lets one process run the whole public stand.
-
-The TV's `keys-api.ts` stub becomes a real POST to this endpoint (REQ-HTTP-004); only that one TV file changes.
+Any non-`/api`, non-`/mcp` GET is served from `../tv/dist`, with a path-traversal guard and an index.html
+fallback, so one process runs the whole public stand.
 
 ---
 
 ## `channels.ts` — demo safety
 
-- **Resolution:** a request with a valid **main-channel token** uses the main channel; anything else is bound to
-  an **anonymous channel** keyed by session id. A main-channel write without the token therefore resolves to an
-  anon channel instead — no main write leaks (REQ-SAFE-006).
-- **Isolation:** every store query is scoped by `channelId`; there is no cross-channel read path (REQ-SAFE-002).
-- **Limits:** per-channel max pages, max page byte size, max subpages, and a token-bucket rate limit per window.
-  Over-limit → `{ code: "LIMIT_EXCEEDED", limit }`, never a crash (REQ-SAFE-003).
+- **Resolution:** a valid main-channel token → main; else an **anonymous channel** keyed by the visitor's
+  channel key (`x-atlas-channel` / MCP `?channel=`), falling back to the session id. A main write without the
+  token resolves to anon instead — no main write leaks (REQ-SAFE-006/014).
+- **Showcase (REQ-SAFE-009):** one read-only channel `show` holds the seed pages. Anyone may read it; there is
+  no API path that writes to it. Anonymous reads fall back to it (REQ-SAFE-010).
+- **Isolation:** every store query is scoped by `channelId`; no cross-channel read path (REQ-SAFE-002).
+- **Channel keys (REQ-SAFE-011):** 4–6 chars from the unambiguous alphabet `23456789ABCDEFGHJKMNPQRSTUVWXYZ`
+  (no 0/O, 1/I/L). A key names one anonymous sandbox; it is **not a secret of value** — pages in that sandbox
+  expire by TTL and are rate/size limited, and the key authorises nothing on the main channel. The TV issues one
+  per visitor in `sessionStorage` and shows it ("Your channel: 4F2A") on page 100 and the remote panel.
+- **Limits:** per-channel max pages/bytes/subpages + a token-bucket rate limit → `LIMIT_EXCEEDED`, never a crash
+  (REQ-SAFE-003).
 - **TTL:** anon pages carry `expiry = now + TTL`; a sweep (on read) deletes expired rows (REQ-SAFE-004).
-- **G0 only:** demo-channel text is validated to the TV's English G0 set (REQ-SAFE-005 via REQ-CON-003).
-- **Keys:** `config.ts` holds a demo seal key distinct from the main key; demo channels never use the main key,
-  and there are no outbound network calls anywhere in the app (REQ-SAFE-007).
+- **Keys:** `config.ts` holds a demo seal key distinct from the main key; demo and showcase channels use the demo
+  key, never the main key; there are no outbound calls anywhere (REQ-SAFE-007).
+
+---
+
+## `config.ts` — secrets (REQ-SAFE-008)
+
+The main-channel token and the two seal-key seeds come from the environment: `ATLAS_MAIN_TOKEN`,
+`ATLAS_MAIN_KEY`, `ATLAS_DEMO_KEY`. When `NODE_ENV=production`, `defaultConfig` throws `MissingSecretError`
+naming any that are absent, so a public checkout cannot boot a real stand on a known token or key. Keys are
+derived with `SHA-256(seed)` (a fixed 32 bytes) — replacing the earlier reversible byte-smear. Dev defaults
+exist only outside production (tests and local runs).
 
 ---
 
 ## Transports (`server.ts`, `stdio.ts`)
 
 One set of tool implementations (`buildMcpServer`), registered on:
-- a `StdioServerTransport` for local Kiro (`stdio.ts`, `stdio` script), and
+- a `StdioServerTransport` for local Kiro (`stdio.ts`), bound to the main channel (a trusted local connection),
+  and
 - the SDK's `StreamableHTTPServerTransport` mounted at `/mcp` on the same HTTP server that serves `/api/...` and
-  the static TV (`server.ts`, `start` script).
+  the static TV (`server.ts`).
 
-`start` listens on one port (env `PORT`, default **8798**) and seeds the demo store on first start (pages 100,
-101, 150 — see below). The README gives the exact `kiro` MCP config snippet so a judge connects and calls
-`publish_page` within a minute (REQ-MCP-006).
+### Per-session streamable HTTP (REQ-MCP-007)
+The SDK's `StreamableHTTPServerTransport` is **not** a singleton. `server.ts` creates **one transport + one
+`McpServer` per MCP session**:
+- `sessionIdGenerator` is set (to `randomUUID`), so the SDK assigns a session id on `initialize` and the
+  follow-up `notifications/initialized` POST carries `mcp-session-id`.
+- Sessions are kept in a `Map<sessionId, {transport, server, lastSeen}>`, registered via
+  `onsessioninitialized`, and removed on `onclose` / `onsessionclosed` (DELETE).
+- An idle reaper closes sessions older than `mcpSessionIdleMs`; a new `initialize` over the cap
+  (`maxMcpSessions`) is refused with a `503` error, never a crash.
+
+The former single reused stateless transport made SDK 1.32 answer **HTTP 500** on the `notifications/initialized`
+POST, so a real client could not connect — this is the defect the per-session design replaces.
+
+### Channel binding comes only from the request (REQ-SAFE-014)
+A new session reads its binding from the `initialize` request: a `Bearer` token → main; `?channel=KEY` → that
+anonymous sandbox; neither → anonymous in a session-keyed channel. `server.ts` never injects the main-channel
+token. The session's context closure carries `{ token, channelKey }` and a fresh `now()` per tool call.
+
+`server.ts` exports `startStand(options)` returning `{ url, engine, close }` so the e2e test starts a real HTTP
+server on a free port with a temp DB and tears it down; `main()` runs only when the module is executed directly.
 
 ---
 
 ## First-start seeding
 
-On first start, if the main channel holds no pages, the stand seeds:
-- **100** (index) and **101** (a demo "Sign payment EUR 12000" decision) built through `@atlas/editor`, and
-- **150** (build status) built directly through the `PageBuilder`,
+On first start, if the showcase channel holds no pages, the stand seeds (into `show`, REQ-SAFE-009):
+- **100** (index) and **101** (a demo "Sign payment EUR 12000" decision) built through `@atlas/editor`,
+- **150** (build status) built directly through the `PageBuilder`, and
+- **199** ("Connect your agent", REQ-MCP-008) — the public MCP URL + the Kiro config lines, every row < 40 cells,
 
-and stores the sealed demo action so a key press on 101 verifies against a real seal. The stand never starts
-empty.
+and stores the sealed demo action (sealed with the **demo** key, so a visitor's copy verifies) so a key press on
+101 verifies against a real seal. The stand never starts empty for an anonymous visitor.
 
 ---
 
 ## Test strategy
 
-Contract tests run the engine functions/handlers directly against an in-memory SQLite store (no network needed):
-- Per-tool happy path + each declared error path (REQ-TEST-001, REQ-TEST-004).
-- Full path publish→press→read (REQ-TEST-002).
-- Seal dies: publish a decision, mutate the stored action's amount, `read_decision` → `broken`, and a key press
-  → `SEAL_FIELD_CHANGED`, nothing recorded (REQ-TEST-003).
-- Safety: channel isolation, size limit, rate limit, TTL expiry, main-channel write refused without token
-  (REQ-TEST-005).
-- Transport smoke: an in-memory client lists the three tools and calls `publish_page` once (T-TRANSPORT-01).
-- HTTP: `GET /api/pages/:num` decodes in `@atlas/teletext`; `POST /api/decisions/:id` returns the right status.
+Contract tests run the engine functions/handlers directly against an in-memory SQLite store (no network needed),
+as before. Added for the real-run defects:
+- **`e2e.http.test.ts` (REQ-TEST-006):** `startStand` on a free port with a `:memory:` DB, driven by the real
+  SDK client over streamable HTTP. Covers connect, list tools, `publish_page`, the two fixing-message error
+  paths, `request_decision`/`read_decision`, cross-visitor isolation, `?channel=X` binding, anonymous-vs-main
+  write, showcase readability, per-visitor press isolation, the tamper (changed amount kills the seal), and
+  one-time seal use.
 
 ---
 
@@ -224,5 +255,4 @@ Contract tests run the engine functions/handlers directly against an in-memory S
 - Authentication beyond the single main-channel token (no user accounts).
 - The owner's **Ed25519** layer (seal spec note) — the server uses **HMAC seals only**; Ed25519 is a later
   spec that will wrap a seal.
-- Replaying the sandbox "company of agents" day — that is the separate `sandbox` spec; this app only provides the
-  tools and store it drives.
+- Replaying the sandbox "company of agents" day — that is the separate `sandbox` spec.

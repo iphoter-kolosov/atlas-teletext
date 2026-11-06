@@ -198,3 +198,76 @@ Architect ran the M2 code and fed back failures. Fixes below; the architect's ke
 - In-place `str_replace`/`fs_append` edits were again intermittently denied this session, so `store.ts`,
   `engine.ts`, `http.ts`, `server.ts`, `index.ts`, `policy.ts`, `layout.ts`, `merge.ts`, `tv-state.ts`,
   `navigator.ts`, `app.ts` and the seal test were rewritten whole (same intended content).
+
+## 2026-11-06 · real-run pass · three defects the green suite could not see
+
+The architect started the real server and connected a real MCP client over streamable HTTP. All 368 unit and
+contract tests were green, yet three defects showed up on the wire (plus a secrets-in-a-public-repo issue). Each
+is recorded with the exact reason the existing tests passed over it.
+
+### Defect 1 (security) — public `/mcp` ran with the main-channel token
+- **What happened:** `server.ts` built the streamable-HTTP MCP context as
+  `{ token: config.mainChannelToken, sessionId: "http-mcp" }`. Every anonymous visitor therefore resolved to the
+  owner's **main** channel and could read and write the owner's real pages — breaking REQ-SAFE-002/006, the very
+  isolation the safety suite claims to prove.
+- **What the tests assumed, and why they passed:** `safety.contract.test.ts` and the transport smoke test call
+  the engine (or an in-memory transport) with a context the *test* constructs. The safety tests pass an anon
+  context (`anonCtx`) and correctly observe isolation; the transport test passes
+  `token: config.mainChannelToken` on purpose. **No test ever exercised `server.ts`'s own context factory** — the
+  one line that hard-wired the main token onto the public transport. The isolation logic in `channels.ts` was
+  correct and well tested; the wiring that fed it the wrong token lived in an untested seam.
+- **Fix:** the MCP channel now comes only from the request — `Bearer` → main, `?channel=KEY` → that anon sandbox,
+  neither → anonymous in a session-keyed channel. `server.ts` never injects the main token (REQ-SAFE-014).
+
+### Defect 2 — streamable HTTP did not work at all (HTTP 500 on `notifications/initialized`)
+- **What happened:** `server.ts` created one `StreamableHTTPServerTransport({ sessionIdGenerator: undefined })`
+  and reused it for every request. SDK 1.32 rejects a reused stateless transport on the follow-up
+  `notifications/initialized` POST with a 500, so a real client could never finish connecting.
+- **What the tests assumed, and why they passed:** the transport test used `InMemoryTransport.createLinkedPair()`
+  — an in-process pipe that never goes through the streamable-HTTP session/initialize handshake. It proved the
+  three tools are registered and callable, which is useful, but it is **not the transport the public demo uses**.
+  Nothing started the real HTTP server and spoke the real protocol, so the 500 was invisible.
+- **Fix:** one transport + one `McpServer` per MCP session (`sessionIdGenerator` set), kept in a map, removed on
+  close/DELETE, reaped on idle, capped (REQ-MCP-007).
+
+### Defect 3 — the public TV showed nothing from the server
+- **What happened:** the stand seeded pages 100/101/150 into the **main** channel. Anonymous
+  `GET /api/pages/100`, `/101`, `GET /api/decisions/101` all 404'd (anonymous callers may not read main), so the
+  TV silently fell back to its fixtures and the signing demo never reached a real seal.
+- **What the tests assumed, and why they passed:** `http.test.ts` always sends `Authorization: Bearer <MAIN>`
+  (`mainHeaders`) before asserting `GET /api/pages/:num` returns 200, so it only ever read main **as the owner**.
+  No test did an *anonymous* GET of a seeded page. The fixture fallback in the TV (`page-api.ts` throws
+  `PageNotFoundError` on 404 → fixtures) meant the 404 produced a plausible screen, hiding the miss in manual
+  use too.
+- **Fix:** a read-only `showcase` channel holds the seeds; anonymous reads fall back own → showcase
+  (REQ-SAFE-009/010). Showcase decisions are decided on a per-visitor copy (REQ-SAFE-012), with a `tamper` demo
+  key that kills the seal on that copy (REQ-SAFE-013). Each visitor gets a `sessionStorage` channel key sent as
+  `x-atlas-channel` and shown on page 100 and the remote panel (REQ-SAFE-011); a judge binds their agent with
+  `…/mcp?channel=KEY`. New page 199 "Connect your agent" (REQ-MCP-008).
+
+### Defect 4 — default secrets in a public repo
+- **What happened:** `defaultConfig` fell back to `atlas-main-dev-token` and dev key seeds unconditionally, and
+  derived keys with a reversible byte-smear. A public checkout would ship a known token and weak keys.
+- **Fix:** secrets come from `ATLAS_MAIN_TOKEN` / `ATLAS_MAIN_KEY` / `ATLAS_DEMO_KEY`; `NODE_ENV=production`
+  refuses to start (naming the missing var) if any is absent; keys are `SHA-256(seed)`; dev defaults apply only
+  outside production (REQ-SAFE-008).
+
+### The test that would have caught all of it
+- `apps/mcp/test/e2e.http.test.ts` starts the **real** HTTP stand (`startStand`, newly exported from
+  `server.ts`) on a free port with a `:memory:` DB and drives it with the **real** SDK client over streamable
+  HTTP. It covers connect, list tools, publish, the two fixing-message error paths, request/read decision,
+  cross-visitor isolation, `?channel=X` binding, anonymous-vs-main writes, showcase readability by anyone, the
+  per-visitor press copy, the tamper, and one-time seal use (REQ-TEST-006). The through-line of all three
+  defects: **every one lived in an untested seam between tested parts** (the server's context factory, the real
+  transport handshake, an anonymous read of a seeded page). In-process tests that construct their own context or
+  pipe cannot see those seams; one end-to-end test over the wire sees all three.
+
+### Overall lesson
+Green unit/contract suites proved the pure logic (isolation, seals, the contract) but never the wiring that
+connects them to the outside. From now, every network surface needs at least one test that uses the real server
+and the real client, not an in-process substitute.
+
+### Tooling note
+- In-place `str_replace` / `fs_append` edits were again intermittently denied this session, so `config.ts`,
+  `store.ts`, `channels.ts`, `engine.ts`, `http.ts`, `server.ts`, `index.ts`, the TV API adapters, `remote.ts`,
+  `app.ts`, and the three mcp-contract spec docs were written whole (same intended content).
