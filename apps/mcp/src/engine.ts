@@ -17,7 +17,14 @@ import {
   validateEvent,
 } from "@atlas/editor";
 import { type SealableAction, isBroken, seal, shortCode, verify } from "@atlas/seal";
-import { PageBuilder, type TeletextPage, encodeTti, formatPageAddress } from "@atlas/teletext";
+import {
+  ALPHA_COLOUR_CODE,
+  PageBuilder,
+  type TeletextPage,
+  type TeletextRow,
+  encodeTti,
+  formatPageAddress,
+} from "@atlas/teletext";
 import { Channels, type ResolvedChannel } from "./channels.js";
 import type { Config } from "./config.js";
 import { validatePageInput } from "./contract.js";
@@ -40,6 +47,26 @@ export interface CallContext {
   readonly token?: string;
   readonly sessionId?: string;
   readonly now: number;
+}
+
+/** Row on a decision page where the short seal code is stamped for display. */
+const SEAL_ROW = 22;
+
+/**
+ * Return a copy of `page` with "SEAL hhhhhh" stamped (yellow) on the seal row, so
+ * the human can see the code the seal is bound to (product.md mechanic 2). Pure:
+ * the input page is not mutated. Display only — verification uses the full mac.
+ */
+function stampSealCode(page: TeletextPage, sealCode: string): TeletextPage {
+  const label = `SEAL ${sealCode}`.slice(0, 39);
+  const cells: number[] = new Array(40).fill(0x20);
+  cells[0] = ALPHA_COLOUR_CODE.yellow; // one-cell colour attribute
+  for (let i = 0; i < label.length && i + 1 < 40; i++) {
+    cells[i + 1] = label.charCodeAt(i);
+  }
+  const stampedRow: TeletextRow = { cells, isDoubleHeightShadow: false };
+  const rows = page.rows.map((r, i) => (i === SEAL_ROW ? stampedRow : r));
+  return { ...page, rows };
 }
 
 // ---------------------------------------------------------------------------
@@ -143,14 +170,17 @@ export function requestDecision(
     expiry: input.expiry,
   };
   const s = seal(action, channel.serverKey, channel.keyId);
+  const code = shortCode(s);
 
   // Lay the decision onto its 1xx page via the editor.
   const queued = orderQueue(mergeByDedupeKey([valid.value]));
   const pages = layoutMagazines(queued);
-  const decisionPage = pages[0];
-  if (!decisionPage) {
+  const laidOut = pages[0];
+  if (!laidOut) {
     return fail({ code: "SCHEMA_INVALID", reason: "decision produced no page", field: "options" });
   }
+  // Stamp the seal code so the decision page shows what the seal is bound to.
+  const decisionPage = stampSealCode(laidOut, code);
   const num = formatPageAddress(decisionPage.address);
 
   const tti = encodeTti(decisionPage);
@@ -173,9 +203,10 @@ export function requestDecision(
     state: "pending",
     chosenKey: null,
     decidedAt: null,
+    pageNum: num,
   });
 
-  return ok({ num, sealCode: shortCode(s) });
+  return ok({ num, sealCode: code });
 }
 
 // ---------------------------------------------------------------------------
@@ -210,6 +241,45 @@ export function readDecision(engine: Engine, actionId: string, ctx: CallContext)
   if (broken === "SEAL_EXPIRED") return { state: "expired" };
   if (broken !== null) return { state: "broken", reason: broken };
   return { state: "pending" };
+}
+
+// ---------------------------------------------------------------------------
+// decision metadata for a page (TV HTTP GET /api/decisions/:num)
+// ---------------------------------------------------------------------------
+
+export interface DecisionMeta {
+  readonly actionId: string;
+  readonly sealCode: string;
+  /** Current state as reported by read_decision. */
+  readonly state: DecisionState["state"];
+  /** The chosen colour key, when already decided. */
+  readonly chosenKey: string | null;
+}
+
+/**
+ * Metadata the TV needs to post a decision for a displayed page: the actionId to
+ * POST, the short seal code shown on the page, and the current state. Returns null
+ * when the page carries no decision, so the TV treats it as an ordinary page.
+ */
+export function readDecisionMeta(engine: Engine, num: string, ctx: CallContext): DecisionMeta | null {
+  const channel = engine.channels.resolve(ctx, ctx.now);
+  const stored = engine.store.getActionByPage(channel.id, num);
+  if (!stored) return null;
+
+  const code = shortCode({
+    actionId: stored.actionId,
+    pageVersion: stored.pageVersion,
+    expiry: stored.expiry,
+    mac: stored.mac,
+    keyId: stored.keyId,
+  });
+  const state = readDecision(engine, stored.actionId, ctx);
+  return {
+    actionId: stored.actionId,
+    sealCode: code,
+    state: state.state,
+    chosenKey: stored.chosenKey,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -315,13 +385,15 @@ export function seedPages(engine: Engine, pages: readonly TeletextPage[], now: n
 
 /**
  * Store a sealed action in the main channel (so a key press on a seeded decision
- * page verifies against a real seal).
+ * page verifies against a real seal). `pageNum` links the action to the page the
+ * TV displays, so a key press there can resolve the actionId.
  */
 export function seedAction(
   engine: Engine,
   action: SealableAction,
   s: ReturnType<typeof seal>,
   now: number,
+  pageNum: string | null = null,
 ): void {
   const channel = engine.channels.resolve({ token: engine.config.mainChannelToken }, now);
   engine.store.putAction({
@@ -338,19 +410,27 @@ export function seedAction(
     state: "pending",
     chosenKey: null,
     decidedAt: null,
+    pageNum,
   });
 }
 
 /**
  * Build the three demo seed pages: 100 (index) and 101 (a decision) through the
  * editor, and 150 (build status) built directly. Returns the sealed demo action
- * so the caller can store it, letting a key press on 101 succeed.
+ * so the caller can store it, letting a key press on 101 succeed. The 101 page is
+ * stamped with the seal code and the action's page number is reported so the
+ * caller can seed the page→action link.
  */
 export function demoSeedPages(
   now: number,
   mainKey: Uint8Array,
   mainKeyId: string,
-): { pages: TeletextPage[]; action: SealableAction; seal: ReturnType<typeof seal> } {
+): {
+  pages: TeletextPage[];
+  action: SealableAction;
+  seal: ReturnType<typeof seal>;
+  pageNum: string;
+} {
   const policy: UrgencyPolicy = {
     maxInterruptionsPerDay: 1,
     interruptThreshold: "critical",
@@ -387,12 +467,18 @@ export function demoSeedPages(
       ],
     },
   };
+  const s = seal(action, mainKey, mainKeyId);
   const result = runDesk([event], policy, now);
-  const base: TeletextPage[] = result.ok
+  const deskPages: TeletextPage[] = result.ok
     ? [...result.value.pages]
     : [buildIndexPage({ rows: [] })];
-  const pages = [...base, build150Page()];
-  return { pages, action, seal: seal(action, mainKey, mainKeyId) };
+  // Find the decision page (101) and stamp its seal code; leave other pages as-is.
+  const decisionNum = "101";
+  const stamped = deskPages.map((p) =>
+    formatPageAddress(p.address) === decisionNum ? stampSealCode(p, shortCode(s)) : p,
+  );
+  const pages = [...stamped, build150Page()];
+  return { pages, action, seal: s, pageNum: decisionNum };
 }
 
 /** Build the page-150 "build status" page directly (not an editor event page). */

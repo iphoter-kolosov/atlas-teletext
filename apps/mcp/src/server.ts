@@ -36,9 +36,9 @@ async function main(): Promise<void> {
   const channelId = "main";
   engine.store.ensureChannel(channelId, "main", now);
   if (engine.store.countPages(channelId) === 0) {
-    const { pages, action, seal } = demoSeedPages(now, config.mainKey, config.mainKeyId);
+    const { pages, action, seal, pageNum } = demoSeedPages(now, config.mainKey, config.mainKeyId);
     seedPages(engine, pages, now);
-    seedAction(engine, action, seal, now);
+    seedAction(engine, action, seal, now, pageNum);
   }
 
   const staticDir = resolve(__dirname, "../../tv/dist");

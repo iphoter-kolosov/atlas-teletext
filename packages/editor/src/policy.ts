@@ -83,7 +83,6 @@ export function decideInterrupts(
   const interrupts: Interrupt[] = [];
   const heldBack: HeldBack[] = [];
 
-  const priorCount = policy.priorInterrupts.length;
   const issued: number[] = [...policy.priorInterrupts];
   let lastAt = issued.length > 0 ? Math.max(...issued) : Number.NEGATIVE_INFINITY;
   const threshold = urgencyRank[policy.interruptThreshold];
@@ -92,8 +91,10 @@ export function decideInterrupts(
     // Below threshold: not eligible to interrupt; its home is a page (not heldBack).
     if (urgencyRank[m.urgency] < threshold) continue;
 
-    // Budget spent for today?
-    if (issued.length - priorCount >= policy.maxInterruptionsPerDay) {
+    // Budget spent for today? The daily budget counts interrupts already issued
+    // today (priorInterrupts) plus those issued in this run — a prior interrupt
+    // spends the budget just as a fresh one does (one interrupt per window).
+    if (issued.length >= policy.maxInterruptionsPerDay) {
       heldBack.push({ eventDedupeKey: m.dedupeKey, reason: "BUDGET_EXHAUSTED" });
       continue;
     }

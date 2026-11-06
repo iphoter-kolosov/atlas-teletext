@@ -43,10 +43,13 @@ export function mergeByDedupeKey(events: readonly AgentEvent[]): readonly Merged
     let newestWithDecision: AgentEvent | null = null;
     let topUrgency: Urgency = newest.urgency;
     let earliestDeadline: number | null = null;
-    const ids: string[] = [];
+    // A true set-union of source ids: an id identifies an event, so a repeated id
+    // is the same source and must collapse. This keeps sourceIds a set (matching
+    // this module's contract) and guarantees no id appears twice (property E1).
+    const idSet = new Set<string>();
 
     for (const e of group) {
-      ids.push(e.id);
+      idSet.add(e.id);
       if (newer(e, newest)) newest = e;
       if (urgencyRank[e.urgency] > urgencyRank[topUrgency]) topUrgency = e.urgency;
       if (e.deadline !== null) {
@@ -60,10 +63,12 @@ export function mergeByDedupeKey(events: readonly AgentEvent[]): readonly Merged
       }
     }
 
-    ids.sort();
+    const ids = [...idSet].sort();
     merged.push({
       dedupeKey,
-      count: group.length,
+      // count reflects distinct source events (deduped by id), so re-merging an
+      // already-merged set is idempotent (E2).
+      count: ids.length,
       kind: newest.kind,
       title: newest.title,
       body: newest.body,

@@ -14,6 +14,7 @@ import { CanvasRenderer } from "./renderer/canvas-renderer.js";
 import { paintClock, startClock } from "./renderer/clock.js";
 import { playChannelChange, prefersReducedMotion } from "./renderer/fx.js";
 import { Navigator } from "./nav/navigator.js";
+import { overlayResultLine } from "./nav/result-overlay.js";
 import { attachKeyboard } from "./remote/keyboard.js";
 import { createRemote } from "./remote/remote.js";
 import { createScreenMirror } from "./screen-mirror.js";
@@ -91,8 +92,13 @@ export class App {
 
     // ---- Repaint function ----
     const repaint = (): void => {
-      const page = state.currentPage;
-      if (!page) return;
+      const base = state.currentPage;
+      if (!base) return;
+      // Overlay the decision result line (SIGNED / LATER / seal reason) when a
+      // press has resolved, so the outcome shows without reloading the page.
+      const page = state.decisionResultText
+        ? overlayResultLine(base, state.decisionResultText)
+        : base;
       const model = computeScreenModel(page);
       this._renderer.paint(model, state.reveal, state.flashPhase);
       // The full paint above overwrites row 0 cols 32–39. Repaint the clock on
@@ -114,6 +120,9 @@ export class App {
       state.flashPhase = !state.flashPhase;
       repaint();
     });
+
+    // A decision press resolved — repaint so the result line appears immediately.
+    bus.on("DECISION_RESULT", repaint);
 
     bus.on("LANG_CHANGED", (e) => {
       state.lang = e.lang;

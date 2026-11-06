@@ -23,6 +23,17 @@ const FIRST_ROW = 1;
 const LAST_ROW = 23;
 const WIDTH = 40;
 
+/**
+ * Body blocks are indented two cells and begin with a one-cell colour attribute,
+ * so a body row can hold at most WIDTH - 1 (attr) - 2 (indent) text cells. This
+ * single constant is used by BOTH `writeWrapped` (which emits the rows) and
+ * `blockRows` (which predicts how many rows a block needs for subpage overflow);
+ * keeping them on one value fixes the earlier 38-vs-37 mismatch.
+ */
+const BODY_INDENT = 2;
+const BODY_ATTR_CELLS = 1;
+const BODY_USABLE = WIDTH - BODY_ATTR_CELLS - BODY_INDENT;
+
 /** Magazine first page per kind (product.md page map). */
 export const KIND_ADDRESS: Record<Kind, { magazine: number; page: number }> = {
   decision: { magazine: 1, page: 0x01 }, // 101
@@ -57,6 +68,46 @@ function sanitise(text: string): string {
 }
 
 /**
+ * Greedy word-wrap of `text` into lines of at most `usable` cells each. A word
+ * longer than `usable` is split across as many lines as it needs (hard-wrap)
+ * rather than truncated — nothing is dropped. Pure: the single source of truth
+ * for both the writer (`writeWrapped`) and the row-count predictor (`blockRows`).
+ */
+function wrapLines(text: string, usable: number): string[] {
+  const width = Math.max(1, usable);
+  const words = sanitise(text)
+    .split(" ")
+    .filter((w) => w.length > 0);
+  const lines: string[] = [];
+  let line = "";
+
+  const pushLine = (): void => {
+    lines.push(line);
+    line = "";
+  };
+
+  for (const word of words) {
+    let w = word;
+    // Hard-wrap an over-long word into full-width chunks until it fits.
+    while (w.length > width) {
+      if (line !== "") pushLine();
+      lines.push(w.slice(0, width));
+      w = w.slice(width);
+    }
+    if (w.length === 0) continue;
+    if (line === "") line = w;
+    else if (line.length + 1 + w.length <= width) line += ` ${w}`;
+    else {
+      pushLine();
+      line = w;
+    }
+  }
+  if (line !== "") lines.push(line);
+  if (lines.length === 0) lines.push("");
+  return lines;
+}
+
+/**
  * Wrap `text` into chunks of at most `width` cells and write one chunk per row,
  * starting at `rowStart`, up to `rowEnd`. Returns the next free row index.
  * A leading colour attribute, when given, costs one cell on each row it begins.
@@ -69,25 +120,9 @@ export function writeWrapped(
   colour?: AlphaColour,
   indent = 0,
 ): number {
-  const clean = sanitise(text);
   const attrCells = colour ? 1 : 0;
   const usable = WIDTH - attrCells - indent;
-  const words = clean.split(" ");
-  const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    const w = word.length > usable ? word.slice(0, usable) : word;
-    if (line === "") {
-      line = w;
-    } else if (line.length + 1 + w.length <= usable) {
-      line += ` ${w}`;
-    } else {
-      lines.push(line);
-      line = w;
-    }
-  }
-  if (line !== "") lines.push(line);
-  if (lines.length === 0) lines.push("");
+  const lines = wrapLines(text, usable);
 
   let row = rowStart;
   for (const l of lines) {
@@ -110,22 +145,10 @@ const COLOUR_ATTR: Record<ColourKey, AlphaColour> = {
 
 /** How many display rows an event block will occupy (title + wrapped body). */
 function blockRows(m: MergedEvent): number {
-  // Title row is always 1; body wraps at (WIDTH - 2) with a 2-cell indent.
-  const bodyUsable = WIDTH - 2;
-  const words = sanitise(m.body).split(" ").filter((w) => w.length > 0);
-  if (words.length === 0) return 1;
-  let lines = 1;
-  let len = 0;
-  for (const w of words) {
-    const wl = Math.min(w.length, bodyUsable);
-    if (len === 0) len = wl;
-    else if (len + 1 + wl <= bodyUsable) len += 1 + wl;
-    else {
-      lines += 1;
-      len = wl;
-    }
-  }
-  return 1 + lines;
+  // Title row is always 1; the body wraps exactly as writeWrapped will emit it,
+  // using the shared BODY_USABLE width so this prediction cannot drift.
+  if (m.body.trim() === "") return 1;
+  return 1 + wrapLines(m.body, BODY_USABLE).length;
 }
 
 /** Write a single event block (title + body) starting at `rowStart`; returns next free row. */
@@ -137,7 +160,7 @@ function writeBlock(builder: PageBuilder, rowStart: number, m: MergedEvent): num
   must(builder.text(title));
   let row = rowStart + 1;
   if (m.body.trim() !== "") {
-    row = writeWrapped(builder, row, LAST_ROW, m.body, "white", 2);
+    row = writeWrapped(builder, row, LAST_ROW, m.body, "white", BODY_INDENT);
   }
   return row;
 }

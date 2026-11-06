@@ -4,6 +4,7 @@
  * No external dependencies. ~30 lines of bus logic.
  */
 import type { TeletextPage } from "@atlas/teletext";
+import type { DecisionMeta } from "../api/decision-api.js";
 
 // ---------------------------------------------------------------------------
 // State
@@ -32,6 +33,12 @@ export interface TvState {
   lang: "en" | "hu" | "ru";
   /** Result of last decision key POST. */
   decisionResult: "ok" | "error" | null;
+  /** Page number of the page currently displayed (so decision meta maps to it). */
+  currentPageNum: string | null;
+  /** Decision carried by the current page, or null for an ordinary page. */
+  currentDecision: DecisionMeta | null;
+  /** The result line to overlay after a decision press (e.g. "SIGNED"), or null. */
+  decisionResultText: string | null;
 }
 
 export function initialState(): TvState {
@@ -47,6 +54,9 @@ export function initialState(): TvState {
     flashPhase: true,
     lang: "en",
     decisionResult: null,
+    currentPageNum: null,
+    currentDecision: null,
+    decisionResultText: null,
   };
 }
 
@@ -54,8 +64,10 @@ export function initialState(): TvState {
 // Events
 // ---------------------------------------------------------------------------
 
+export type FastextColourKey = "red" | "green" | "yellow" | "cyan";
+
 export type TvEvent =
-  | { type: "PAGE_LOADED"; pages: TeletextPage[] }
+  | { type: "PAGE_LOADED"; pages: TeletextPage[]; num?: string }
   | { type: "PAGE_NOT_FOUND"; num: string }
   | { type: "DIGIT_ENTERED"; digit: string }
   | { type: "PAGE_REQUESTED"; num: string }
@@ -66,8 +78,9 @@ export type TvEvent =
   | { type: "SUBPAGE_TICK" }
   | { type: "FLASH_TICK" }
   | { type: "LANG_CHANGED"; lang: "en" | "hu" | "ru" }
-  | { type: "DECISION_KEY"; page: string; key: "red" | "green" | "yellow" | "cyan" }
-  | { type: "DECISION_RESULT"; result: "ok" | "error" };
+  | { type: "DECISION_META"; num: string; meta: DecisionMeta | null }
+  | { type: "DECISION_KEY"; actionId: string; key: FastextColourKey }
+  | { type: "DECISION_RESULT"; result: "ok" | "error"; text: string };
 
 // ---------------------------------------------------------------------------
 // Event bus

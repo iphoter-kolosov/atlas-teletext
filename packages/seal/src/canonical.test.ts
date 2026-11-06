@@ -48,7 +48,10 @@ describe("canonicalise", () => {
 
   it("emits no whitespace and keys in sorted order", () => {
     const s = decode(canonicalise(base));
-    expect(s).not.toMatch(/\s/);
+    // No *insignificant* whitespace: none adjacent to JSON structural characters
+    // (`{ } [ ] , :`). Whitespace inside string values (e.g. "ACME Ltd") is data
+    // and must be preserved, so a blanket /\s/ check would be wrong here.
+    expect(s).not.toMatch(/[{}[\],:]\s|\s[{}[\],:]/);
     expect(s).toBe(
       '{"actionId":"a1","amount":12000,"currency":"EUR","expiry":1700000000000,"kind":"money","pageVersion":3,"recipient":"ACME Ltd"}',
     );

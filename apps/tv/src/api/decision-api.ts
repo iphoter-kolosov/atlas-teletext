@@ -1,0 +1,53 @@
+/**
+ * Decision metadata fetch — tells the TV whether a displayed page carries a
+ * decision, and if so the actionId to POST and the short seal code shown on it.
+ *
+ * GET /api/decisions/:num → { actionId, sealCode, state, chosenKey } | 404
+ *
+ * No silent fallbacks that hide a real decision: a 404 (or the fixture server,
+ * which has no /api route) means "no decision for this page", so the TV treats
+ * the page as an ordinary page. A network error returns null for the same reason
+ * — the page still displays; only the sealed-key behaviour is unavailable.
+ */
+
+export type DecisionMetaState = "unknown" | "pending" | "decided" | "expired" | "broken";
+
+export interface DecisionMeta {
+  readonly actionId: string;
+  readonly sealCode: string;
+  readonly state: DecisionMetaState;
+  readonly chosenKey: string | null;
+}
+
+function isDecisionMeta(v: unknown): v is DecisionMeta {
+  if (v === null || typeof v !== "object") return false;
+  const o = v as Record<string, unknown>;
+  return typeof o["actionId"] === "string" && typeof o["sealCode"] === "string";
+}
+
+/**
+ * Fetch decision metadata for a page number. Returns null when the page carries
+ * no decision (404) or no backend answered.
+ */
+export async function fetchDecisionMeta(num: string): Promise<DecisionMeta | null> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/decisions/${encodeURIComponent(num)}`);
+  } catch {
+    return null; // no backend → ordinary page
+  }
+
+  if (!response.ok) {
+    // 404 from the real server, or any status from the fixture server.
+    return null;
+  }
+
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return null;
+  }
+
+  return isDecisionMeta(body) ? body : null;
+}

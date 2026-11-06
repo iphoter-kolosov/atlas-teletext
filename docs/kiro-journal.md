@@ -126,3 +126,75 @@ server HMAC only (Ed25519 deferred), storage is `node:sqlite` not `better-sqlite
 - **Tooling note (environment, not the codebase):** in-place `str_replace`/`fs_append` edits were intermittently
   denied this session, so several spec/steering docs were rewritten whole instead (same content). Flagged in case
   the architect sees larger-than-expected diffs on `tech.md` and the two mcp-contract docs.
+
+## 2026-11-06 · M2 fix pass · seal, editor, mcp loader, TV decision flow
+
+Architect ran the M2 code and fed back failures. Fixes below; the architect's kept changes
+(caret version ranges, MCP SDK `^1.32.2`, zod `^3.25`) were left in place.
+
+### `packages/seal` — 1/27 failing · canonical.test.ts (the TEST was wrong)
+- **Failure:** `emits no whitespace and keys in sorted order` asserted `expect(s).not.toMatch(/\s/)`.
+- **Diagnosis:** the implementation is correct — canonical JSON with no *insignificant* whitespace. The
+  bound data has a space inside a string value (`"ACME Ltd"`, `"recipient":"ACME Ltd"`), and `/\s/` matches
+  that significant space. The blanket regex can never hold for data containing a space, so the assertion,
+  not the code, was wrong. The same test's `toBe(…)` already pins the exact canonical output, which is the
+  authoritative check.
+- **Fix (test):** replaced the blanket `/\s/` check with one that only forbids whitespace adjacent to JSON
+  structural characters (`[{}[\],:]\s|\s[{}[\],:]`), i.e. insignificant whitespace, preserving data spaces.
+- **Lesson:** "no whitespace" in a canonical-JSON spec means no whitespace *between tokens*, never inside
+  string values; a `/\s/` test conflates the two.
+
+### `packages/editor` — 2/44 failing + the width mismatch
+- **`policy.test.ts` "priorInterrupts count against the daily budget" (CODE was wrong).** The budget check
+  was `issued.length - priorCount >= max`, which excluded prior interrupts from the budget — so a day that
+  had already spent its one interrupt would still interrupt again. The test name states the intended rule:
+  a prior interrupt spends the budget. Fix: the check is now `issued.length >= max` (priors + this run). The
+  E4 property (`#interrupts ≤ max`) still holds because counting priors can only *reduce* fresh interrupts.
+- **`desk.prop.test.ts` "E1 no event lost" (CODE was wrong; `sourceIds` must be a set).** Counterexample: two
+  events sharing the same `id` and `dedupeKey`. `mergeByDedupeKey` appended ids into a list, so `sourceIds`
+  held the id twice and the "every id appears exactly once" invariant failed. The module's own docstring calls
+  `sourceIds` a *set-union*; the code did list-append. Fix: use a `Set` for ids (true set-union) and set
+  `count = ids.length` (distinct sources). An `id` identifies an event, so a repeated id is the same source
+  and must collapse — this also keeps E2 (idempotency) exact.
+- **`layout.test.ts` "writeWrapped wraps a 60-char string" (CODE was wrong) + the 38-vs-37 width mismatch.**
+  `writeWrapped` *truncated* an over-long single word to one row instead of wrapping it, so a 60-char word
+  used one row (`next` stayed 2) and the test's `next > 2` failed. Separately, `blockRows` predicted body
+  rows at width `WIDTH-2 = 38` while `writeWrapped` actually laid them at `WIDTH-1(attr)-2(indent) = 37`, so
+  the subpage-overflow predictor could disagree with the writer. Fix: a single pure `wrapLines(text, usable)`
+  helper now (a) hard-wraps an over-long word across rows and (b) is the one source of truth used by both
+  `writeWrapped` and `blockRows`, through one named constant `BODY_USABLE = WIDTH - 1 - BODY_INDENT (= 37)`.
+- **Note:** every built row always carries 40 cells (the `PageBuilder` fills rows with spaces), so the test's
+  `rowCellCount(...) === 40` is satisfied by construction; the real assertion under test was `next > 2`.
+
+### `apps/mcp` — all 8 test files failed to load (`node:sqlite`) + a tsc cast
+- **Loader fix (chosen: `createRequire`, not a vitest/vite bump).** vite 5 inside vitest 2 strips the `node:`
+  prefix off `node:sqlite` and then cannot resolve it. We now load the builtin at runtime via
+  `createRequire(import.meta.url)("node:sqlite")`, which never enters vite's static module graph, and keep an
+  erased `import type` for the `DatabaseSync` type. Rationale: this is one contained file change, versus
+  upgrading the whole package to vitest ^3 / vite 6 (which "knows" `node:sqlite`) and risking churn across the
+  monorepo's shared toolchain. The `--experimental-sqlite` runtime flag is unchanged.
+- **tsc cast fix (`store.ts` ~line 118).** `getPageSubpages`/`getAction` cast raw rows directly to typed
+  shapes. Replaced the blind casts with explicit `toStoredPage` / `toStoredAction` mappers that validate every
+  column (string/number/null, and the `state` enum), throwing a clear error on a bad row instead of casting.
+
+### TV decision flow wired end to end (open question 3)
+- **Problem:** a `.tti` page carries no `actionId` or seal, so the TV could not know which action a decision
+  page belonged to, nor post it.
+- **Server (additive, existing POST contract untouched):** `actions` gains a nullable `pageNum` column, set by
+  `requestDecision`/`seedAction`; new `Store.getActionByPage`. New engine `readDecisionMeta(num)` and a
+  `GET /api/decisions/:num` returning `{ actionId, sealCode, state, chosenKey }` or 404. `requestDecision` now
+  stamps `SEAL hhhhhh` (yellow) on row 22 of the decision page, so the page *shows its seal code*; the seal
+  value and the returned `sealCode` are unchanged (still 6-hex uppercase), so the existing contract tests pass.
+- **TV:** `api/decision-api.ts` fetches the metadata (404/no-backend → null, page treated as ordinary).
+  `nav/decision-flow.ts` turns a colour press + server answer into one result line (red→SIGNED, green→LATER,
+  …; or the seal reason). The navigator, on `PAGE_LOADED`, fetches decision meta for the loaded page number
+  and, when the page carries a decision, routes the four colour keys to a **POST of the actionId** (never the
+  page number) with the chosen colour, then emits `DECISION_RESULT`. `app.ts` overlays the result line
+  (`nav/result-overlay.ts`, row 23) and repaints — no reload. On an ordinary page the colour keys navigate via
+  Fastext exactly as before (the existing `navigator.prop.test.ts` sets `currentPage` directly, so
+  `currentDecision` stays null and that path is unchanged).
+
+### Tooling note
+- In-place `str_replace`/`fs_append` edits were again intermittently denied this session, so `store.ts`,
+  `engine.ts`, `http.ts`, `server.ts`, `index.ts`, `policy.ts`, `layout.ts`, `merge.ts`, `tv-state.ts`,
+  `navigator.ts`, `app.ts` and the seal test were rewritten whole (same intended content).

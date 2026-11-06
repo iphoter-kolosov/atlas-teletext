@@ -1,12 +1,28 @@
 /**
- * Navigator — wires dial, page-api, subpage rotation, HOLD, REVEAL
- * into the TV state bus.
+ * Navigator — wires dial, page-api, subpage rotation, HOLD, REVEAL, and the
+ * sealed-decision flow into the TV state bus.
+ *
+ * Decision flow (part 4 / open question 3): when the loaded page carries a
+ * decision, the four colour keys post the decision's actionId with the chosen
+ * colour (not the page number) and the TV overlays the result line without a
+ * reload. On an ordinary page the colour keys navigate via Fastext as before.
  */
 import { formatPageAddress } from "@atlas/teletext";
+import { type DecisionMeta, fetchDecisionMeta } from "../api/decision-api.js";
+import type { FastextKeyName } from "../api/keys-api.js";
 import { PageNotFoundError, fetchPage } from "../api/page-api.js";
 import type { TvStateBus } from "../state/tv-state.js";
 import { dialDigit, dialReset } from "./dial.js";
 import type { DialState } from "./dial.js";
+import { pressDecision } from "./decision-flow.js";
+
+/** Fastext slot index → colour name (red 0, green 1, yellow 2, cyan 3). */
+const KEY_COLOUR: Record<0 | 1 | 2 | 3, FastextKeyName> = {
+  0: "red",
+  1: "green",
+  2: "yellow",
+  3: "cyan",
+};
 
 export class Navigator {
   private readonly _bus: TvStateBus;
@@ -36,9 +52,16 @@ export class Navigator {
       this.loadPage(e.num);
     });
 
-    // Wire Fastext press
+    // Wire Fastext press — decision press on a decision page, else navigate.
     this._bus.on("FASTEXT_PRESSED", (e) => {
-      const page = this._bus.state.currentPage;
+      const state = this._bus.state;
+      const decision = state.currentDecision;
+      if (decision) {
+        // A colour key on a decision page posts the actionId + seal, never the num.
+        void this._pressDecision(decision, KEY_COLOUR[e.key]);
+        return;
+      }
+      const page = state.currentPage;
       if (!page) return;
       const link = page.fastextLinks[e.key];
       if (!link || !link.present) return;
@@ -66,7 +89,7 @@ export class Navigator {
       this.advanceSubpage();
     });
 
-    // Wire PAGE_LOADED — start rotation if multiple subpages
+    // Wire PAGE_LOADED — start rotation if multiple subpages; fetch decision meta.
     this._bus.on("PAGE_LOADED", (e) => {
       this._stopRotation();
       this._clearSearchTimeout();
@@ -76,6 +99,14 @@ export class Navigator {
       this._bus.state.loading = false;
       this._bus.state.loadingPageNum = null;
       this._bus.state.hold = false;
+      // A freshly loaded page has no decision result yet, and no decision until
+      // the metadata fetch below resolves.
+      this._bus.state.currentPageNum = e.num ?? null;
+      this._bus.state.currentDecision = null;
+      this._bus.state.decisionResult = null;
+      this._bus.state.decisionResultText = null;
+
+      if (e.num) this._loadDecisionMeta(e.num);
 
       if (e.pages.length > 1 && e.pages[0]) {
         const cycleMs = (e.pages[0].cycleTime ?? 8) * 1000;
@@ -83,6 +114,19 @@ export class Navigator {
           this._bus.emit({ type: "SUBPAGE_TICK" });
         }, cycleMs);
       }
+    });
+
+    // Wire DECISION_META — store the decision carried by the current page.
+    this._bus.on("DECISION_META", (e) => {
+      // Ignore a late fetch for a page we have since navigated away from.
+      if (e.num !== this._bus.state.currentPageNum) return;
+      this._bus.state.currentDecision = e.meta;
+    });
+
+    // Wire DECISION_RESULT — record the overlay line for the repaint.
+    this._bus.on("DECISION_RESULT", (e) => {
+      this._bus.state.decisionResult = e.result;
+      this._bus.state.decisionResultText = e.text;
     });
 
     // Wire PAGE_NOT_FOUND
@@ -124,7 +168,7 @@ export class Navigator {
         if (pages.length === 0) {
           this._bus.emit({ type: "PAGE_NOT_FOUND", num });
         } else {
-          this._bus.emit({ type: "PAGE_LOADED", pages });
+          this._bus.emit({ type: "PAGE_LOADED", pages, num });
         }
       },
       (err: unknown) => {
@@ -137,6 +181,23 @@ export class Navigator {
         }
       }
     );
+  }
+
+  /** Fetch decision metadata for a page and publish it to the bus. */
+  private _loadDecisionMeta(num: string): void {
+    void fetchDecisionMeta(num).then((meta) => {
+      this._bus.emit({ type: "DECISION_META", num, meta });
+    });
+  }
+
+  /** Post a decision press and publish the result line (no page reload). */
+  private async _pressDecision(decision: DecisionMeta, key: FastextKeyName): Promise<void> {
+    const outcome = await pressDecision(decision.actionId, key);
+    this._bus.emit({
+      type: "DECISION_RESULT",
+      result: outcome.ok ? "ok" : "error",
+      text: outcome.text,
+    });
   }
 
   /**

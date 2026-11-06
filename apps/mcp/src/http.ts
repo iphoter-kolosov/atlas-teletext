@@ -2,17 +2,25 @@
  * http.ts — the TV-facing HTTP API and static file serving.
  *
  *   GET  /api/pages/:num      → stored .tti text, or 404 (TV falls back to fixtures)
+ *   GET  /api/decisions/:num  → decision metadata for a page { actionId, sealCode, state }, or 404
  *   POST /api/decisions/:id   → colour-key press with a seal check
  *   /<anything>               → static files from the built TV (../tv/dist)
  *
  * The decision POST re-runs the seal verification against the stored action and
  * returns the SealReason on failure (409 already-used, 410 expired, 400 else).
+ * The decision GET lets the TV map a displayed page to the action it must post,
+ * and read the seal code shown on the page, without decoding it from the .tti.
  */
 
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
-import { type Engine, pressDecisionKey, readPageTti } from "./engine.js";
+import {
+  type Engine,
+  pressDecisionKey,
+  readDecisionMeta,
+  readPageTti,
+} from "./engine.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -82,8 +90,23 @@ export function createApiHandler(opts: HttpOptions) {
       return true;
     }
 
-    // POST /api/decisions/:id
     const decMatch = /^\/api\/decisions\/([^/]+)$/.exec(path);
+
+    // GET /api/decisions/:num — decision metadata for a displayed page.
+    if (decMatch && req.method === "GET") {
+      const ctx = { token: tokenFrom(req), sessionId: sessionIdFrom(req), now: now() };
+      const meta = readDecisionMeta(opts.engine, decodeURIComponent(decMatch[1] ?? ""), ctx);
+      if (meta === null) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "no decision for page" }));
+      } else {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(meta));
+      }
+      return true;
+    }
+
+    // POST /api/decisions/:id
     if (decMatch && req.method === "POST") {
       const body = await readBody(req);
       let key = "";
