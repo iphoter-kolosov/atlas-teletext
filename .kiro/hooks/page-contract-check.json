@@ -1,0 +1,14 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Page contract check on save",
+      "trigger": "PostFileSave",
+      "matcher": "\\.tti$",
+      "action": {
+        "type": "command",
+        "command": "pnpm --filter @atlas/teletext test -- --run encoder decoder"
+      }
+    }
+  ]
+}

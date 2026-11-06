@@ -5,11 +5,13 @@
  *   User input (remote/keyboard) → TvStateBus → Navigator (→ API → page loaded)
  *   → CanvasRenderer + ScreenMirror
  *
- * Clock runs its own interval and paints directly to the canvas.
+ * Clock runs its own interval and paints directly to the canvas. Crucially,
+ * repaint() repaints the clock AFTER the full page paint, otherwise the full
+ * paint (fired by FLASH_TICK every 500 ms) wipes the clock out of row 0.
  */
 import { computeScreenModel } from "@atlas/teletext";
 import { CanvasRenderer } from "./renderer/canvas-renderer.js";
-import { startClock } from "./renderer/clock.js";
+import { paintClock, startClock } from "./renderer/clock.js";
 import { playChannelChange, prefersReducedMotion } from "./renderer/fx.js";
 import { Navigator } from "./nav/navigator.js";
 import { attachKeyboard } from "./remote/keyboard.js";
@@ -93,6 +95,9 @@ export class App {
       if (!page) return;
       const model = computeScreenModel(page);
       this._renderer.paint(model, state.reveal, state.flashPhase);
+      // The full paint above overwrites row 0 cols 32–39. Repaint the clock on
+      // top so it is never wiped (defect fix 2026-11-06).
+      paintClock(this._renderer, state);
       mirror.update(page);
       remote.updateFastext(page);
     };

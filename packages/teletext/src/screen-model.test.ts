@@ -5,6 +5,7 @@
  * All tests reference teletext-spec.md rules.
  */
 import { describe, expect, it } from "vitest";
+import { ATTR } from "./attributes.js";
 import { PageBuilder } from "./builder.js";
 import { computeScreenModel } from "./screen-model.js";
 
@@ -25,6 +26,7 @@ describe("computeScreenModel — T-SCR-01: row reset defaults", () => {
     expect(cell?.mosaicMode).toBe("contiguous");
     expect(cell?.holdMosaics).toBe(false);
     expect(cell?.isMosaic).toBe(false);
+    expect(cell?.conceal).toBe(false);
   });
 
   it("alpha red (0x01, Set-After): attribute cell fg stays white; next cell is red", () => {
@@ -99,6 +101,69 @@ describe("computeScreenModel — T-SCR-01: row reset defaults", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Conceal (0x18, Set-At) — REQ-SCR-005 / CellDisplay.conceal field
+// ---------------------------------------------------------------------------
+
+describe("computeScreenModel — conceal (0x18, Set-At)", () => {
+  it("default: every cell reports conceal=false", () => {
+    const builder = new PageBuilder();
+    builder.row(1).text("VISIBLE");
+    const model = computeScreenModel(builder.build());
+    for (const cell of model[1] ?? []) {
+      expect(cell.conceal).toBe(false);
+    }
+  });
+
+  it("conceal (0x18, Set-At): takes effect on its own cell and persists to the right", () => {
+    // 0x18 is Set-At → the conceal attribute cell itself is concealed, and so is
+    // every following cell until a colour attribute clears it.
+    const builder = new PageBuilder();
+    builder.row(1);
+    builder.text("AB");          // cells 0-1: visible
+    builder.rawCell(ATTR.CONCEAL); // cell 2 = 0x18 (Set-At: conceal on this cell)
+    builder.text("XY");          // cells 3-4: concealed
+    const model = computeScreenModel(builder.build());
+    expect(model[1]?.[0]?.conceal).toBe(false);
+    expect(model[1]?.[1]?.conceal).toBe(false);
+    expect(model[1]?.[2]?.conceal).toBe(true); // Set-At → attribute cell itself
+    expect(model[1]?.[3]?.conceal).toBe(true);
+    expect(model[1]?.[4]?.conceal).toBe(true);
+  });
+
+  it("an alpha colour attribute after conceal clears it (Set-After, from the next cell)", () => {
+    // 0x18 conceal; then alpha white (0x07, Set-After) clears conceal from the
+    // cell AFTER the colour attribute.
+    const builder = new PageBuilder();
+    builder.row(1);
+    builder.rawCell(ATTR.CONCEAL); // cell 0 = 0x18: conceal on + from here
+    builder.text("HID");           // cells 1-3: concealed
+    builder.alphaColour("white");  // cell 4 = 0x07 (Set-After: clears conceal after cell 4)
+    builder.text("OK");            // cells 5-6: visible again
+    const model = computeScreenModel(builder.build());
+    expect(model[1]?.[0]?.conceal).toBe(true);
+    expect(model[1]?.[3]?.conceal).toBe(true);
+    // Cell 4 is the colour attribute itself: conceal cleared as a Set-After effect,
+    // so from cell 5 onward conceal is false. Cell 4 still carries the prior state.
+    expect(model[1]?.[4]?.conceal).toBe(true);
+    expect(model[1]?.[5]?.conceal).toBe(false);
+    expect(model[1]?.[6]?.conceal).toBe(false);
+  });
+
+  it("conceal resets at the start of each row", () => {
+    const builder = new PageBuilder();
+    builder.row(1);
+    builder.rawCell(ATTR.CONCEAL); // row 1 cell 0: conceal on
+    builder.text("HIDDEN");
+    builder.row(2).text("PLAIN"); // row 2: fresh state, conceal off
+    const model = computeScreenModel(builder.build());
+    expect(model[1]?.[0]?.conceal).toBe(true);
+    for (const cell of model[2] ?? []) {
+      expect(cell.conceal).toBe(false);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // T-SCR-02: double height
 // ---------------------------------------------------------------------------
 
@@ -163,6 +228,7 @@ describe("computeScreenModel — T-SCR-02: double height", () => {
     expect(bottomCell?.bg).toBe("black");      // same bg
     expect(bottomCell?.flash).toBe(false);     // same flash
     expect(bottomCell?.isMosaic).toBe(false);  // same isMosaic
+    expect(bottomCell?.conceal).toBe(topCell?.conceal); // conceal copied too
     expect(bottomCell?.mosaicMode).toBe(topCell?.mosaicMode); // same mosaicMode
   });
 
@@ -183,6 +249,7 @@ describe("computeScreenModel — T-SCR-02: double height", () => {
     expect(bottomCol0?.fg).toBe("white");
     expect(bottomCol0?.bg).toBe("black");
     expect(bottomCol0?.flash).toBe(false);
+    expect(bottomCol0?.conceal).toBe(false);
   });
 
   it("double height on row 0 is ignored (row 0 cells stay normal)", () => {

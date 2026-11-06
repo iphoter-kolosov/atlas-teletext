@@ -1,0 +1,14 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Encoder property tests on change",
+      "trigger": "PostFileSave",
+      "matcher": "packages/teletext/src/(encoder|decoder)\\.ts$",
+      "action": {
+        "type": "command",
+        "command": "pnpm --filter @atlas/teletext test -- --run encoder.prop decoder"
+      }
+    }
+  ]
+}

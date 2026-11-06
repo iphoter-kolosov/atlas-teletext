@@ -51,3 +51,28 @@ We keep this log honestly, as part of the build. Each entry: what Kiro produced,
 - **TypeScript strict — mosaic.ts:** Array accesses `colX[col]` etc. were `T | undefined` to tsc. Fixed: replaced with explicit `col === 0 ? ... : col === 1 ? ... : throw Error(...)` ternaries that are type-safe and carry a clear error message if an impossible index is hit.
 - **Task 14 (Playwright smoke test):** `apps/tv/playwright.config.ts` + `apps/tv/e2e/smoke.test.ts` created. Two viewports (1536×735 desktop, 390×844 mobile), Chromium only. Three tests: canvas visible, dial 101 + red key + screenshot, aria-labels present. `@playwright/test ^1.48.0` added to `package.json`.
 - **Task 15 (Fastext invariant):** `navigator.prop.test.ts` expanded from a two-test stub to five tests across two layers: (1) pure `fastextTarget` function — 100 + 200 + 200 fast-check runs; (2) Navigator class wiring — 200 runs for present links, 200 runs for absent links.
+
+## 2026-11-06 · defect pass · apps/tv clock + conceal
+
+- **Defect 1 — header clock vanished after the 4:3 pass.**
+  - **Symptom:** the yellow HH:MM:SS clock painted top-right in the first build; after the 4:3 centring pass it was missing on every page, even after several seconds.
+  - **Root cause (code, not CSS):** `clock.startClock` paints the clock straight into row 0 cols 32–39 once a second via `renderer.paintClockCells`. But `App.repaint()` repaints the *whole* page (all 25 rows, including row 0 cols 32–39) and did **not** repaint the clock afterwards. `FLASH_TICK` fires `repaint()` every 500 ms, so within half a second of every clock tick the page header overwrote the clock. Net effect: the clock was essentially never on screen. The 4:3 pass didn't move the clock; it landed in the same commit that introduced the full-page `repaint()` wired to the 500 ms flash timer, which is why it looked like the 4:3 change broke it.
+  - **Fix:** `clock.ts` now exposes `paintClock(renderer, state, now?)` as the single clock-paint path (used by the interval *and* by the app). `App.repaint()` calls `paintClock(...)` immediately after `renderer.paint(...)`, so the clock is always painted on top of the page. The clock colour is pinned to yellow via the exported `CLOCK_FG` constant (REQ-HDR-001).
+  - **Test that fails without the fix:** `clock.test.ts` → "clock survives a full page repaint": (a) `paint()` alone draws no yellow in the clock area (documents the bug); (b) after `paintClock()` the yellow clock strokes are present in cols 32–39 and nothing from the page is drawn over them. Plus `buildClockCells` now asserts the yellow default.
+  - **Lesson:** a component that paints directly to a shared surface must be re-invoked after any full repaint of that surface, or it will be silently clobbered. The flash timer made the clobber continuous.
+
+- **Defect 2 — `CellDisplay` had no `conceal` field, so REVEAL did nothing.**
+  - The 2026-11-01 note explicitly deferred this. Now done.
+  - **Fix:** added `conceal: boolean` to `CellDisplay` in `packages/teletext/src/screen-model.ts`. It is populated from the row-state machine at both cell-emit sites (conceal is 0x18, a Set-At code: it concealing the attribute cell itself and persists until an alpha/mosaic colour clears it as a Set-After effect) and copied into the double-bottom cell in the double-height pass.
+  - The TV renderer (`canvas-renderer.ts`) now honours it: `paint(model, reveal, flashPhase)` draws a cell as background only when `conceal && !reveal` (same path as flash-off). The `reveal` parameter was previously unused (`_reveal`); it is now live.
+  - **Tests:** `screen-model.test.ts` → conceal describe block (default false, Set-At timing, cleared by a later colour, resets per row, copied to double-bottom). `canvas-renderer.test.ts` → conceal/REVEAL describe block (concealed cell with reveal=false draws only the bg rect; with reveal=true draws the glyph).
+  - **Note on `.tti` encoding of conceal in the test fixture:** control code 0x18 is written as ESC + (0x18+0x40) = ESC + 'X' (0x58). The test string uses `\u001BX` so the real ESC byte lands on disk (same convention as the 2026-11-01 fixture fix).
+
+## 2026-11-06 · specs drafted (not implemented) · attention-budget, seal, mcp-contract
+
+- Drafted three specs (requirements.md EARS + design.md + tasks.md) for the architect to review before any code: `attention-budget` (packages/editor), `seal` (packages/seal), `mcp-contract` (apps/mcp). No implementation yet, per instruction.
+- **Hook file format assumption (recorded because the steering did not pin the exact schema):** `.kiro/hooks/*.json` are written in the Kiro v2 hook schema: a top-level `{ "version": "v1", "hooks": [ { name, trigger, matcher?, action } ] }`. Triggers use PascalCase (`PostFileSave`, `PostToolUse`, `PostTaskExec`). A `command` action receives JSON on stdin and runs a shell command; exit 2 blocks (for Pre* triggers). An `agent` action appends a static prompt to the model context. The `matcher` is a regex tested against the tool name (for `*ToolUse`) or the file path (for `PostFile*`). These are the three hooks the steering asked for:
+  - `page-contract-check` — `PostFileSave`, matcher `\.tti$` (and page-builder TS under apps/mcp pages), runs the contract validator.
+  - `encoder-prop-tests` — `PostFileSave`, matcher on `packages/teletext/src/(encoder|decoder)\.ts$`, runs the teletext property tests.
+  - `build-status-page-150` — `PostTaskExec`, regenerates page 150 "How the build is going" from spec task progress.
+- If the architect's Kiro uses a different hook schema, only the three JSON files under `.kiro/hooks` need adjusting; nothing in the packages depends on them.

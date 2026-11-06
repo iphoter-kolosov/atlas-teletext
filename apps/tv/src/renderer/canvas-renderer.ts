@@ -16,6 +16,9 @@
  *   double-top → draw upper half of the glyph scaled ×2 vertically.
  *   double-bottom → draw lower half of the same glyph scaled ×2 vertically.
  *   Both halves together cover exactly 2 native cell heights (40 px total).
+ *
+ * Conceal (REQ-SCR-005): a cell with `conceal = true` is drawn as background
+ *   only (glyph/mosaic suppressed) unless REVEAL is active (`reveal = true`).
  */
 
 import type { CellDisplay } from "@atlas/teletext";
@@ -85,13 +88,13 @@ export class CanvasRenderer {
    * Paint the full 40×25 page.
    * Only accesses model[0..24][0..39] — satisfies T-RENDER-01.
    *
-   * @param model   CellDisplay grid from computeScreenModel
-   * @param reveal  When true, concealed text is shown (not yet exposed in CellDisplay)
-   * @param flashPhase  True = flash "on" phase; false = flash "off" (cells invisible)
+   * @param model       CellDisplay grid from computeScreenModel
+   * @param reveal       When true, concealed cells are shown normally (REVEAL active).
+   * @param flashPhase   True = flash "on" phase; false = flash "off" (cells invisible)
    */
   paint(
     model: readonly (readonly CellDisplay[])[],
-    _reveal: boolean,
+    reveal: boolean,
     flashPhase: boolean
   ): void {
     const ctx = this._ctx;
@@ -104,10 +107,12 @@ export class CanvasRenderer {
         const cell = row[c];
         if (!cell) continue;
 
-        // Flash: during the "off" phase, render the cell as background only.
-        const effectiveFg = cell.flash && !flashPhase ? cell.bg : cell.fg;
+        // Conceal: unless REVEAL is active, a concealed cell shows background only.
+        // Flash: during the "off" phase, the cell shows background only.
+        const hidden = (cell.conceal && !reveal) || (cell.flash && !flashPhase);
+        const effectiveFg = hidden ? cell.bg : cell.fg;
 
-        this._drawCell(ctx, r, c, effectiveFg, cell.bg, cell);
+        this._drawCell(ctx, r, c, effectiveFg, cell.bg, cell, hidden);
       }
     }
   }
@@ -124,7 +129,7 @@ export class CanvasRenderer {
     for (let c = 32; c <= 39; c++) {
       const cell = cells[c - 32];
       if (!cell) continue;
-      this._drawCell(ctx, r, c, cell.fg, cell.bg, cell);
+      this._drawCell(ctx, r, c, cell.fg, cell.bg, cell, false);
     }
   }
 
@@ -138,7 +143,8 @@ export class CanvasRenderer {
     c: number,
     fg: CellDisplay["fg"],
     bg: CellDisplay["bg"],
-    cell: CellDisplay
+    cell: CellDisplay,
+    hidden: boolean
   ): void {
     const x = c * CELL_W;
     const y = r * CELL_H;
@@ -148,6 +154,10 @@ export class CanvasRenderer {
     // Always fill background first.
     ctx.fillStyle = bgHex;
     ctx.fillRect(x, y, CELL_W, CELL_H);
+
+    // When hidden (conceal without reveal, or flash-off phase), draw nothing on
+    // top: the cell is background only. This is what makes REVEAL work.
+    if (hidden) return;
 
     if (cell.height === "double-top" || cell.height === "double-bottom") {
       this._drawDoubleHeightGlyph(ctx, x, y, fgHex, cell);

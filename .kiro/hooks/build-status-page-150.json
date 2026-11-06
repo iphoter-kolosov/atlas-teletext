@@ -1,0 +1,13 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Build status page 150 on task progress",
+      "trigger": "PostTaskExec",
+      "action": {
+        "type": "agent",
+        "prompt": "A spec task just completed. Update page 150 \"How the build is going\" to reflect current spec task progress. Count the tasks marked [x] versus total across .kiro/specs/*/tasks.md, and regenerate apps/tv/fixtures/150.tti through the @atlas/teletext PageBuilder (never hand-write control codes): a header row, one line per spec (teletext-format, tv-ui, attention-budget, seal, mcp-contract) showing done/total, and an overall percentage. Keep every row within 40 cells and verify decodeTti(encodeTti(page)) round-trips. Do not touch any other page."
+      }
+    }
+  ]
+}

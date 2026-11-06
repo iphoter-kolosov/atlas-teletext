@@ -23,6 +23,13 @@
  *   mosaicMode = contiguous, holdMosaics = false, isMosaic = false,
  *   conceal = false, inBox = false, boxCount = 0, lastMosaicGlyph = 0x20.
  *
+ * Conceal (0x18, Set-At):
+ *   Marks the cell and all following cells as concealed until an alpha or mosaic
+ *   colour attribute clears it (both clear conceal as a Set-After effect). The
+ *   screen model exposes `conceal` per cell; the RENDERER decides visibility:
+ *   a concealed cell is drawn as background only unless REVEAL is active. The
+ *   screen model never hides anything itself — it only reports the state.
+ *
  * Boxes: START_BOX (0x0B) and END_BOX (0x0A) need the code TWICE in a row to take effect.
  *   Internally we track the count of consecutive identical box codes; the box state
  *   changes only when count reaches 2. A single code has no visible effect.
@@ -72,6 +79,12 @@ export interface CellDisplay {
   holdMosaics: boolean;
   /** True when the glyph should be interpreted as a G1 mosaic sextant pattern. */
   isMosaic: boolean;
+  /**
+   * True when the cell is concealed (0x18 conceal attribute active).
+   * The screen model only reports this; the renderer hides the glyph (draws
+   * background only) unless REVEAL is active. REQ-SCR-005 / tv-ui REQ-SCR-005.
+   */
+  conceal: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +276,7 @@ function computeRowModel(
         mosaicMode: state.mosaicMode,
         holdMosaics: state.holdMosaics,
         isMosaic: state.isMosaic && state.holdMosaics, // only mosaic if hold shows mosaic here
+        conceal: state.conceal,
       });
 
       // Step 3: Apply Set-After codes (take effect from next cell onward).
@@ -298,6 +312,7 @@ function computeRowModel(
         mosaicMode: state.mosaicMode,
         holdMosaics: state.holdMosaics,
         isMosaic: isMosaicChar,
+        conceal: state.conceal,
       });
     }
   }
@@ -361,6 +376,7 @@ export function computeScreenModel(page: TeletextPage): readonly (readonly CellD
               mosaicMode: topCell.mosaicMode,
               holdMosaics: topCell.holdMosaics,
               isMosaic: topCell.isMosaic,
+              conceal: topCell.conceal,
             };
           } else {
             // Non-double column: space with default row attributes.
@@ -373,6 +389,7 @@ export function computeScreenModel(page: TeletextPage): readonly (readonly CellD
               mosaicMode: "contiguous",
               holdMosaics: false,
               isMosaic: false,
+              conceal: false,
             };
           }
         }
