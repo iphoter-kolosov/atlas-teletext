@@ -71,7 +71,7 @@ async function main(): Promise<void> {
   });
 
   const port = Number(process.env["PORT"] ?? 8798);
-  server.listen(port, () => {
+  server.listen(port, process.env["HOST"] ?? "127.0.0.1", () => {
     process.stdout.write(`atlas-teletext stand listening on http://localhost:${port}\n`);
     process.stdout.write(`  TV:  http://localhost:${port}/\n`);
     process.stdout.write(`  MCP: http://localhost:${port}/mcp (streamable HTTP)\n`);
