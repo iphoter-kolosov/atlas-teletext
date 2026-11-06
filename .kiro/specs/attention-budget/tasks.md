@@ -8,7 +8,7 @@ before any implementation.
 
 ---
 
-## [ ] T-SETUP-01 — Scaffold `packages/editor`
+## [x] T-SETUP-01 — Scaffold `packages/editor`
 
 - `package.json` (name `@atlas/editor`, `"type":"module"`, `"exports":"./src/index.ts"`, dep `@atlas/teletext`
   via `workspace:*`, devDeps vitest + fast-check matching the teletext package).
@@ -20,7 +20,7 @@ before any implementation.
 
 ---
 
-## [ ] T-ERR-01 — Error types
+## [x] T-ERR-01 — Error types
 
 Define `EditorErrorCode` union and `EditorError` + `Result` (mirror teletext `errors.ts`).
 Unit test: each code is a distinct string; `ok`/`err` helpers round-trip.
@@ -29,7 +29,7 @@ Unit test: each code is a distinct string; `ok`/`err` helpers round-trip.
 
 ---
 
-## [ ] T-EV-01 — Event types and `validateEvent`
+## [x] T-EV-01 — Event types and `validateEvent`
 
 Write `event.test.ts` first:
 - A fully-valid event validates.
@@ -44,7 +44,7 @@ Implement `AgentEvent`, `DecisionRequest`, `validateEvent`. Export `urgencyRank`
 
 ---
 
-## [ ] T-MG-01 — `mergeByDedupeKey`
+## [x] T-MG-01 — `mergeByDedupeKey`
 
 Write `merge.test.ts` first:
 - Two events, same key → one merged, `count=2`, newest title/body, highest urgency, earliest deadline.
@@ -58,7 +58,7 @@ Implement `mergeByDedupeKey`.
 
 ---
 
-## [ ] T-MG-PROP-01 — Merge properties E2, E3
+## [x] T-MG-PROP-01 — Merge properties E2, E3
 
 Write `merge.prop.test.ts` (+ `test-support/arbitraries.ts` with `eventArb`):
 - E2: `merge(merge(x))` equals `merge(x)` (idempotent).
@@ -68,7 +68,7 @@ Write `merge.prop.test.ts` (+ `test-support/arbitraries.ts` with `eventArb`):
 
 ---
 
-## [ ] T-ORD-01 — `orderQueue` total order
+## [x] T-ORD-01 — `orderQueue` total order
 
 Write `order.test.ts` first:
 - Earlier deadline sorts first; null deadline sorts last.
@@ -82,7 +82,7 @@ Implement `orderQueue`.
 
 ---
 
-## [ ] T-ORD-PROP-01 — Ordering property E5
+## [x] T-ORD-PROP-01 — Ordering property E5
 
 Write `order.prop.test.ts`:
 - E5: for any event set, `orderQueue` output is sorted by the REQ-Q-001 comparator (check each adjacent pair).
@@ -91,7 +91,7 @@ Write `order.prop.test.ts`:
 
 ---
 
-## [ ] T-POL-01 — `decideInterrupts`
+## [x] T-POL-01 — `decideInterrupts`
 
 Write `policy.test.ts` first:
 - Below threshold → never an interrupt, not in heldBack.
@@ -106,7 +106,7 @@ Implement `UrgencyPolicy`, `decideInterrupts`. Validate policy (`POLICY_INVALID`
 
 ---
 
-## [ ] T-POL-PROP-01 — Budget property E4
+## [x] T-POL-PROP-01 — Budget property E4
 
 Write `policy.prop.test.ts` (+ `policyArb`):
 - E4: #interrupts ≤ `maxInterruptionsPerDay`; consecutive interrupts ≥ `minGapMs` apart; every interrupt has
@@ -116,7 +116,7 @@ Write `policy.prop.test.ts` (+ `policyArb`):
 
 ---
 
-## [ ] T-LAY-01 — `writeWrapped` and single-event block
+## [x] T-LAY-01 — `writeWrapped` and single-event block
 
 Write `layout.test.ts` first:
 - `writeWrapped(builder, text)` with a 60-char string → two rows, neither exceeds 40 cells, builder never
@@ -129,7 +129,7 @@ Implement the row-writing helpers and per-event block via `PageBuilder`.
 
 ---
 
-## [ ] T-LAY-02 — Magazine fill and subpage overflow
+## [x] T-LAY-02 — Magazine fill and subpage overflow
 
 Write tests:
 - Events beyond rows 1–23 of a magazine spill to a second subpage of the same page number, in queue order.
@@ -142,7 +142,7 @@ Implement `layoutMagazines`.
 
 ---
 
-## [ ] T-LAY-03 — Index page 100
+## [x] T-LAY-03 — Index page 100
 
 Write tests:
 - `buildIndexPage` lists each non-empty magazine with its waiting count and first page number.
@@ -154,7 +154,7 @@ Implement `buildIndexPage`.
 
 ---
 
-## [ ] T-LAY-PROP-01 — Page validity property E6
+## [x] T-LAY-PROP-01 — Page validity property E6
 
 Write `layout.prop.test.ts`:
 - E6: for any event set, every produced page satisfies `decodeTti(encodeTti(page))` deep-equals the page and no
@@ -164,7 +164,7 @@ Write `layout.prop.test.ts`:
 
 ---
 
-## [ ] T-DESK-01 — `runDesk` end to end
+## [x] T-DESK-01 — `runDesk` end to end
 
 Write `desk.test.ts` first:
 - A small batch of mixed events → pages (incl. 100), interrupts, heldBack, all consistent.
@@ -176,7 +176,7 @@ Implement `runDesk`.
 
 ---
 
-## [ ] T-DESK-PROP-01 — No-event-lost property E1
+## [x] T-DESK-PROP-01 — No-event-lost property E1
 
 Write `desk.prop.test.ts`:
 - E1: every accepted event id appears exactly once across — a page (via a merged event's `sourceIds`), an
@@ -187,7 +187,7 @@ Write `desk.prop.test.ts`:
 
 ---
 
-## [ ] T-IDX-01 — Public exports
+## [x] T-IDX-01 — Public exports
 
 Export from `src/index.ts`: all types, `validateEvent`, `mergeByDedupeKey`, `orderQueue`, `decideInterrupts`,
 `layoutMagazines`, `buildIndexPage`, `runDesk`, `urgencyRank`.

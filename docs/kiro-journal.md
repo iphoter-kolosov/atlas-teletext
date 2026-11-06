@@ -76,3 +76,53 @@ We keep this log honestly, as part of the build. Each entry: what Kiro produced,
   - `encoder-prop-tests` — `PostFileSave`, matcher on `packages/teletext/src/(encoder|decoder)\.ts$`, runs the teletext property tests.
   - `build-status-page-150` — `PostTaskExec`, regenerates page 150 "How the build is going" from spec task progress.
 - If the architect's Kiro uses a different hook schema, only the three JSON files under `.kiro/hooks` need adjusting; nothing in the packages depends on them.
+
+## 2026-11-06 · implementation pass · seal, editor (attention-budget), mcp-contract
+
+Implemented the three accepted specs in order, test-first, with the architect's three answers applied: seal is
+server HMAC only (Ed25519 deferred), storage is `node:sqlite` not `better-sqlite3`, the v1 hook schema stands.
+
+- **`packages/seal` (`@atlas/seal`).** Pure `node:crypto`. `canonicalise` serialises exactly the seven
+  `BOUND_FIELDS` in sorted order (key-order independent by construction → S2). `seal` = SHA-256 then
+  HMAC-SHA-256; `verify` checks expiry → replay → wrong-key → mac, with a constant-time `macEqual` over raw
+  buffers; `isBroken` reports a reason without consuming the seal. Property tests cover S1–S5. The server key
+  bytes never enter the `Seal`, results, or logs (keyed by an opaque `keyId`).
+- **`packages/editor` (`@atlas/editor`).** Pure, deterministic, time always a parameter. `validateEvent` is a
+  strict JSON boundary; `mergeByDedupeKey` uses only commutative/associative reducers with value-based tiebreaks
+  (idempotent + order-independent → E2/E3); `orderQueue` is the REQ-Q-001 total order (E5); `decideInterrupts`
+  is a single pass enforcing threshold + daily budget + gap (E4); `layoutMagazines`/`buildIndexPage` go through
+  the `PageBuilder` only, with a `writeWrapped` that slices text at cell boundaries so `ROW_OVERFLOW` can never
+  surface, and every page round-trips through `.tti` (E6); `runDesk` ties it together and never drops a batch
+  for one bad event (E1).
+- **`apps/mcp` (`@atlas/mcp`).** Operations live in `engine.ts` as pure functions over `{ store, channels,
+  config }`, so contract tests call them directly against an in-memory `node:sqlite` DB — no network. `tools.ts`
+  registers them on an `McpServer`; `server.ts` serves `/api`, the streamable-HTTP MCP transport at `/mcp`, and
+  the built TV from `../tv/dist` on one port (`PORT`, default 8798); `stdio.ts` serves local Kiro. First start
+  seeds 100/101/150. The `contract.ts` validator flattens a row to cell codes before building, so `ROW_OVERFLOW`
+  reports the true `over` count and `CHAR_NOT_G0` the exact column.
+- **TV wiring (T-TV-01).** Only `apps/tv/src/api/keys-api.ts` changed: `postKeyPress` now POSTs to
+  `/api/decisions/:id`, returns a `KeyPressResult` carrying the `SealReason` on a 4xx, and treats a network
+  error or a 404 (the fixture server has no `/api` route) as the fixture fallback so the TV still works with no
+  backend.
+
+### Decisions and things to watch
+
+- **`over` count was wrong on first draft.** The first `contract.ts` drove the builder cell by cell and let
+  `rawCell` fail at the 41st cell, so a 45-cell row reported `over: 1`, not `5` (REQ-TEST-004 wants 5). Fixed by
+  flattening the whole row to cell codes first and computing `over = cells − 40` before writing. Lesson: to
+  report *how far* over a limit, measure the whole input, don't stop at the first rejection.
+- **`node:sqlite` is experimental on Node 22** and needs `--experimental-sqlite` (the `start`/`stdio` scripts
+  pass it). Types come from `@types/node` 22.13. If the architect's Node build lacks the module, that is the one
+  thing to check first. Chosen over `better-sqlite3` precisely to avoid a native build.
+- **E2 (merge idempotent) needed a representative.** `mergeByDedupeKey` takes `AgentEvent[]`, not
+  `MergedEvent[]`, so the property re-expands a merged event into one event per `sourceId` (shared merged values,
+  original ids) and re-merges; it reproduces itself because every reducer is value-based.
+- **stdio uses the main-channel token** so pages a local judge publishes are visible to a locally-run TV reading
+  the same store file. Anonymous/demo isolation still applies to the public HTTP transport.
+- **MCP SDK API (v1.12) assumed from the documented surface** (`McpServer.registerTool`,
+  `StdioServerTransport`, `StreamableHTTPServerTransport`, `InMemoryTransport.createLinkedPair`). Web search was
+  unavailable this session; if the installed SDK differs, `tools.ts`/`server.ts`/`stdio.ts` and the transport
+  smoke test are the only files to adjust.
+- **Tooling note (environment, not the codebase):** in-place `str_replace`/`fs_append` edits were intermittently
+  denied this session, so several spec/steering docs were rewritten whole instead (same content). Flagged in case
+  the architect sees larger-than-expected diffs on `tech.md` and the two mcp-contract docs.

@@ -5,7 +5,7 @@ architect reviews this spec before any implementation.
 
 ---
 
-## [ ] T-SETUP-01 — Scaffold `packages/seal`
+## [x] T-SETUP-01 — Scaffold `packages/seal`
 
 - `package.json` (name `@atlas/seal`, `"type":"module"`, `"exports":"./src/index.ts"`, no runtime deps; devDeps
   vitest + fast-check matching the teletext package).
@@ -17,7 +17,7 @@ architect reviews this spec before any implementation.
 
 ---
 
-## [ ] T-ACT-01 — `SealableAction` type and the fixed field set
+## [x] T-ACT-01 — `SealableAction` type and the fixed field set
 
 Define `SealableAction` and a `BOUND_FIELDS` constant listing exactly the seven keys.
 Unit test: `BOUND_FIELDS` has the seven keys and no others.
@@ -26,7 +26,7 @@ Unit test: `BOUND_FIELDS` has the seven keys and no others.
 
 ---
 
-## [ ] T-CAN-01 — `canonicalise`
+## [x] T-CAN-01 — `canonicalise`
 
 Write `canonical.test.ts` first:
 - Two actions with the same values but different key insertion order produce identical bytes.
@@ -39,7 +39,7 @@ Implement `canonicalise(action): Uint8Array`.
 
 ---
 
-## [ ] T-CAN-PROP-01 — Canonical property S2
+## [x] T-CAN-PROP-01 — Canonical property S2
 
 Write `canonical.prop.test.ts` (+ `test-support/arbitraries.ts` with `actionArb`):
 - S2: for any action and any permutation of insertion order, canonical bytes (and the resulting mac) are equal.
@@ -48,7 +48,7 @@ Write `canonical.prop.test.ts` (+ `test-support/arbitraries.ts` with `actionArb`
 
 ---
 
-## [ ] T-SEAL-01 — `seal` and `shortCode`
+## [x] T-SEAL-01 — `seal` and `shortCode`
 
 Write `seal.test.ts` first:
 - `seal(action, key, keyId)` returns `{ actionId, pageVersion, expiry, mac(hex 64), keyId }`.
@@ -61,7 +61,7 @@ Implement `seal` (SHA-256 then HMAC-SHA-256) and `shortCode`.
 
 ---
 
-## [ ] T-VER-01 — `verify` happy path and failure reasons
+## [x] T-VER-01 — `verify` happy path and failure reasons
 
 Write `verify.test.ts` first:
 - Valid, unexpired, right key, unused → `ok:true`, returns used-set containing `actionId`.
@@ -77,7 +77,7 @@ Implement `verify` and the `macEqual` constant-time helper.
 
 ---
 
-## [ ] T-VER-02 — `isBroken` (re-publish detection)
+## [x] T-VER-02 — `isBroken` (re-publish detection)
 
 Write tests:
 - Intact seal → `null`.
@@ -90,7 +90,7 @@ Implement `isBroken`.
 
 ---
 
-## [ ] T-VER-PROP-01 — Properties S1, S3, S4, S5
+## [x] T-VER-PROP-01 — Properties S1, S3, S4, S5
 
 Write `verify.prop.test.ts` (+ `keyArb`):
 - S1: every single-field mutation → `SEAL_FIELD_CHANGED`.
@@ -102,7 +102,7 @@ Write `verify.prop.test.ts` (+ `keyArb`):
 
 ---
 
-## [ ] T-IDX-01 — Public exports
+## [x] T-IDX-01 — Public exports
 
 Export from `src/index.ts`: `SealableAction`, `Seal`, `SealReason`, `VerifyResult`, `canonicalise`, `seal`,
 `shortCode`, `verify`, `isBroken`, `BOUND_FIELDS`.
