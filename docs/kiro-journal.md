@@ -271,3 +271,129 @@ and the real client, not an in-process substitute.
 - In-place `str_replace` / `fs_append` edits were again intermittently denied this session, so `config.ts`,
   `store.ts`, `channels.ts`, `engine.ts`, `http.ts`, `server.ts`, `index.ts`, the TV API adapters, `remote.ts`,
   `app.ts`, and the three mcp-contract spec docs were written whole (same intended content).
+
+## 2026-11-07 · M3 · live defects on the stand + the sandbox (spec `sandbox`)
+
+Milestone M3. Part A fixed four live defects the architect found on the stand (`apps/mcp`); Part B added the
+`sandbox` spec and `apps/sandbox`; Part C is this entry. Spec was written first, then code.
+
+### Part A — live defects
+
+- **Defect A1 — page 101 lost its header row and its double-height title.**
+  - **Root cause:** page 101 was produced by the editor's `layoutMagazines` (`demoSeedPages` fed one decision
+    event through `runDesk`). `newMagazineBuilder` never wrote row 0 (the header) and `writeBlock` wrote the
+    title on row 1 as a plain single-height colour line — there was no `doubleHeight()` anywhere. The index
+    page 100 and the hand-built 150/199 all had a row-0 header, so 101 was the odd one out.
+  - **Why the earlier tests hid it:** the editor's layout property tests only asserted structural invariants
+    (every row ≤ 40 cells, round-trips through `.tti`); none asserted that a page *has* a header row or a
+    double-height title, so a page with a blank row 0 and a single-height title passed every check. The defect
+    lived in what the tests did **not** assert.
+  - **Fix:** `demoSeedPages` now builds page 101 directly with `build101Page()` — row 0 header
+    `101  DECISIONS`, a `doubleHeight()` title on row 1 (row 2 left as its shadow), body on row 4, the seal
+    stamp still on row 22, and the coloured Fastext prompt on row 24 — all inside 24 usable rows of 40 cells.
+    It no longer routes 101 through the magazine layout, so the editor package is untouched.
+
+- **Defect A2 — page 199 config block unreadable; `KEY` not the visitor's key.**
+  - **Root cause:** the Kiro MCP config was written as a JSON block with `{`, `}` and `"`. In the English G0
+    set 0x7B/0x7D render as the 1/4 and 3/4 signs (per `teletext-spec.md`), so `{ ... }` showed as fraction
+    signs and the block was unreadable. Separately, the literal word `KEY` was seeded verbatim and never
+    replaced.
+  - **Fix:** `build199Page()` now writes the config without any braces or quotes (plain `name / transport /
+    url` lines). The `KEY` placeholder is substituted with the visitor's own channel key **at read time** in
+    `readPageTti` (`substituteChannelKey`, page 199 only, when a well-formed `ctx.channelKey` is present) — not
+    at seed time, because the one page 199 is served from the shared showcase to every visitor. Key length
+    (4–6) keeps the longest row at ≤ 38 cells, still a valid Level 1 row.
+
+- **Defect A3 — page 100 listed only 101.**
+  - **Root cause:** the seeded index came from `buildIndexPage(summarise(queue))`, and the seed queue held only
+    the one `seed-pay` decision, so 100 listed just `101`.
+  - **Fix:** `demoSeedPages` builds 100 from an explicit row list of every showcase page — 101, 150, 199, and
+    the new sandbox pages 300, 301, 302 — via `buildShowcaseIndexPage()`.
+
+- **Defect A4 — tool contract failures were not MCP errors.**
+  - **Root cause:** `tools.ts` returned a contract failure as a normal (success) tool result whose text was
+    `{ ok:false, error }`; `isError` was never set. A host could not tell success from failure without parsing
+    the payload.
+  - **Fix:** `jsonError(error)` returns the **same** `{ ok:false, error }` fixing payload (row / over / col /
+    char / field all preserved) but with `isError: true`. `publish_page` and `request_decision` use it for any
+    contract failure; `read_decision` returns `isError: true` when the decision is `broken` or `expired` (a
+    used/dead seal). The error is still returned, never thrown, so an agent reads the fix and retries once.
+  - **Tests updated:** `e2e.http.test.ts` — `parseTool` now also reads `result.isError`; the row-over-40 and
+    non-G0 cases assert `isError === true` alongside the unchanged fixing fields; success cases assert
+    `isError === false`. Added a case that page 199 shows the visitor's key (`AB4F2`), no `channel=KEY`, and no
+    `{`/`}`; extended the showcase-readable case to include 300/301/302.
+
+### Part B — the sandbox (`apps/sandbox`, package `@atlas/sandbox`)
+
+- Spec `.kiro/specs/sandbox` (requirements EARS + design + tasks), then the code. New workspace package with a
+  public `src/index.ts`, depending only on `@atlas/editor` and `@atlas/teletext`.
+- **`replay(script, realWeek)`** feeds the script's events through `runDesk` with the injected clock
+  (`script.now`) — no `Date.now`, no `Math.random`. It returns the pages (300/301/302), the interrupts that
+  passed the budget (**after**), the held-back list, and the **before** count (accepted events). `after ≤
+  before` by construction (every interrupt is an accepted, queued, possibly-merged event).
+- **Fixtures.** `real-interruptions-2026-10.json` left untouched. New `day-script.json`: 60 fictional events
+  across shop / hiring / night shift / deploys / money / decisions, fixed timestamps, labelled `fictional:
+  true` at the top.
+- **Pages** built with the shared `PageBuilder`: 300 "A day in the sandbox" (per-hour histogram from
+  `receivedAt - dayStart`), 301 "Before / after" (before, after, held-back, and what the budget saved), 302
+  "Real week" (per-day totals from the real fixture, labelled *real totals of agents asking the owner — not
+  editor output*, with no claim the editor ran on them). Every page ≤ 24×40 and G0-only.
+- **Seeding** (REQ-SB-015): `demoSeedPages` calls `buildSandboxPages()` at seed time (inside `seedOnce`, not on
+  a timer) and seeds 300/301/302 into the showcase; `@atlas/sandbox` is a workspace dependency of `@atlas/mcp`
+  (apps→package direction only; the sandbox never imports the server, so no cycle).
+- **Export** (REQ-SB-017): `pnpm --filter @atlas/sandbox export` writes
+  `apps/sandbox/out/{100,101,300,301,302}.tti` for the independent vbit2 loader. `out/` is gitignored. 100 and
+  101 are rebuilt locally in `export.ts` (not imported from `@atlas/mcp`, to keep the dependency one-way); they
+  mirror the corrected showcase layout.
+- **Tests** (REQ-SB-018): `script.test.ts` (loaders; non-fictional and bad-event rejection), `replay.test.ts`
+  (same script → identical bytes twice; no decision lost; after ≤ before; urgent not held for a non-budget/gap
+  reason; every page passes the contract), `replay.prop.test.ts` (fast-check: after ≤ before, byte-stability,
+  page contract, held reasons), `pages.test.ts` (each of 300/301/302 is the right number, passes the contract,
+  and 302 carries the real-totals label with no editor claim). A small `test-support/page-contract.ts` checks
+  25×40 shape, legal codes, G0-only, and a `.tti` round-trip.
+
+### Where earlier tests hid a defect (honest note)
+
+- Defect A1 is the clearest case this milestone: the editor layout had **no header row or double-height title at
+  all** on magazine pages, and the property tests happily passed because they only checked row width and
+  round-trip, never the presence of a header or a double-height headline. A property that asserts "a decision
+  page has a non-blank row 0 and a double-height title" would have caught it. The sandbox tests now assert page
+  headers positively (300/301/302 name their page in row 0) to avoid repeating the same blind spot.
+- Defect A4 is a second, milder case: the tool layer's error path was covered by `e2e.http.test.ts`, but the
+  test only checked the JSON payload fields, not the MCP `isError` flag, so a host-visible "this was an error"
+  signal was simply never asserted.
+
+### Tooling note
+
+- In-place `str_replace` / `fs_append` edits were again intermittently denied this session, so `.gitignore`,
+  `apps/mcp/package.json`, `apps/mcp/src/engine.ts`, `apps/mcp/src/tools.ts`, and
+  `apps/mcp/test/e2e.http.test.ts` were written whole (same intended content).
+- The architect runs the tests. One setup step first: `pnpm install` so the new `@atlas/sandbox` workspace
+  package is linked into `apps/mcp/node_modules`. The stand still runs with `node --experimental-sqlite`.
+
+### Changed / new files (M3)
+
+New:
+- `.kiro/specs/sandbox/requirements.md`, `design.md`, `tasks.md`
+- `apps/sandbox/package.json`, `tsconfig.json`, `vitest.config.ts`
+- `apps/sandbox/fixtures/day-script.json`
+- `apps/sandbox/src/index.ts`, `script.ts`, `replay.ts`, `pages.ts`, `export.ts`
+- `apps/sandbox/src/test-support/page-contract.ts`
+- `apps/sandbox/src/script.test.ts`, `replay.test.ts`, `replay.prop.test.ts`, `pages.test.ts`
+
+Changed:
+- `apps/mcp/src/engine.ts` (page 101 direct build with header + double-height; page 100 lists all showcase
+  pages; page 199 brace-free; read-time `KEY` substitution; seed 300/301/302 via `@atlas/sandbox`)
+- `apps/mcp/src/tools.ts` (contract failures return `isError: true` with the same fixing payload)
+- `apps/mcp/package.json` (add `@atlas/sandbox` workspace dependency)
+- `apps/mcp/test/e2e.http.test.ts` (assert `isError`; page 199 key substitution + no braces; 300/301/302
+  readable)
+- `.gitignore` (ignore `apps/sandbox/out/`)
+- `docs/kiro-journal.md` (this entry)
+
+### Not finished / to verify by the architect
+
+- I could not run the build or tests (no shell this session). The architect should run `pnpm install` then the
+  package/app test suites and typecheck. Highest-risk spots to confirm: (a) the `@atlas/sandbox` workspace link
+  resolves from `@atlas/mcp`; (b) the MCP SDK exposes `isError` on the client `callTool` result exactly as the
+  e2e test reads it; (c) page 199 rows with a 6-char key stay ≤ 40 cells (checked by hand: longest is 38).

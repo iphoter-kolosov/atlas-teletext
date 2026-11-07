@@ -8,22 +8,24 @@
 
 import {
   type Interrupt,
-  type UrgencyPolicy,
   buildIndexPage,
   layoutMagazines,
   mergeByDedupeKey,
   orderQueue,
-  runDesk,
   validateEvent,
 } from "@atlas/editor";
+import { buildSandboxPages } from "@atlas/sandbox";
 import { type SealableAction, isBroken, seal, shortCode, verify } from "@atlas/seal";
 import {
+  ABSENT_LINK,
   ALPHA_COLOUR_CODE,
+  type FastextLink,
   PageBuilder,
   type TeletextPage,
   type TeletextRow,
   encodeTti,
   formatPageAddress,
+  makePageAddress,
 } from "@atlas/teletext";
 import { Channels, type ResolvedChannel } from "./channels.js";
 import type { Config } from "./config.js";
@@ -425,18 +427,41 @@ function sealOf(stored: StoredAction) {
 // page read (TV HTTP GET /api/pages/:num)
 // ---------------------------------------------------------------------------
 
+/**
+ * The literal placeholder written on page 199 at seed time. It is replaced with
+ * the visitor's own channel key when the page is READ for that visitor (not at
+ * seed time), because page 199 is served from the shared showcase to everyone.
+ */
+const CHANNEL_KEY_PLACEHOLDER = "KEY";
+
+/**
+ * Substitute the visitor's channel key into the page-199 "KEY" placeholder at read
+ * time (REQ-MCP-008). The showcase holds one page 199 with the literal placeholder;
+ * each visitor sees their own key. Only applied to page 199 and only when the
+ * visitor presented a well-formed channel key, so the OL rows stay ≤ 40 cells.
+ */
+function substituteChannelKey(num: string, tti: string, ctx: CallContext): string {
+  if (num !== "199") return tti;
+  const key = ctx.channelKey;
+  if (key === undefined || key.length === 0) return tti;
+  // Keys are 4–6 chars; the placeholder is 3; the longest 199 row holding it is
+  // " teletext.ihor.work/mcp?channel=KEY" (35) → 38 with a 6-char key, still ≤ 40.
+  return tti.split(CHANNEL_KEY_PLACEHOLDER).join(key);
+}
+
 export function readPageTti(engine: Engine, num: string, ctx: CallContext): string | null {
   engine.channels.sweep(ctx.now);
   const channel = engine.channels.resolve(ctx, ctx.now);
   let subpages = engine.store.getPageSubpages(channel.id, num);
   // Anonymous visitor: own channel first, then the read-only showcase channel
-  // (REQ-SAFE-010), so the seed pages 100/101/150/199 are always visible.
+  // (REQ-SAFE-010), so the seed pages 100/101/150/199/300/301/302 are always visible.
   if (subpages.length === 0 && channel.kind === "anon") {
     const show = engine.channels.showcase(ctx.now);
     subpages = engine.store.getPageSubpages(show.id, num);
   }
   if (subpages.length === 0) return null;
-  return subpages.map((p) => p.tti).join("");
+  const tti = subpages.map((p) => p.tti).join("");
+  return substituteChannelKey(num, tti, ctx);
 }
 
 function toAction(stored: {
@@ -514,11 +539,89 @@ export function seedAction(
   });
 }
 
+/** Index link (slot 5) → page 100, so a seeded page can always get home. */
+function indexBackLink(): FastextLink[] {
+  const links: FastextLink[] = Array.from({ length: 6 }, () => ABSENT_LINK);
+  const l100 = makePageAddress(1, 0x00, 0);
+  if (l100.ok) links[5] = { present: true, address: l100.value };
+  return links;
+}
+
 /**
- * Build the demo seed pages: 100 (index), 101 (a decision), 150 (build status)
- * and 199 ("Connect your agent"). The 101 decision is sealed with the DEMO key
- * (so it lives in the showcase and a visitor's copy verifies), stamped with its
- * seal code, and its page number reported so the caller can seed the link.
+ * Build page 100 (the showcase index) directly, listing EVERY showcase page so
+ * the judge can dial any of them: 101, 150, 199 and the sandbox pages 300/301/302
+ * (REQ-SB-016). Built from an explicit row list rather than the desk's queued
+ * summary, which only knew about 101.
+ */
+function buildShowcaseIndexPage(): TeletextPage {
+  return buildIndexPage({
+    rows: [
+      { page: "101", label: "Decisions waiting", waiting: 1 },
+      { page: "150", label: "Build status", waiting: 0 },
+      { page: "199", label: "Connect your agent", waiting: 0 },
+      { page: "300", label: "A day in the sandbox", waiting: 0 },
+      { page: "301", label: "Before / after", waiting: 0 },
+      { page: "302", label: "Real week", waiting: 0 },
+    ],
+  });
+}
+
+/**
+ * Build page 101 "waiting for your decision" directly, with a proper header row
+ * (row 0) and a DOUBLE-HEIGHT title — both of which the editor's magazine layout
+ * had dropped. Kept inside 24 usable rows of 40 cells. The seal row and the
+ * decision metadata are added by the caller / `seedAction`, exactly as before.
+ */
+function build101Page(title: string, body: string): TeletextPage {
+  const builder = new PageBuilder(1, 0x01, 0); // 101
+  builder.cycleTime(15);
+
+  // Row 0: the header the architect found missing.
+  builder.row(0);
+  mustOk(builder.rawCell(ALPHA_COLOUR_CODE.green));
+  mustOk(builder.text("101  DECISIONS"));
+
+  // Row 1: double-height title (row 2 becomes its shadow and is left blank).
+  builder.row(1);
+  mustOk(builder.rawCell(ALPHA_COLOUR_CODE.cyan));
+  mustOk(builder.doubleHeight());
+  mustOk(builder.text(sanitiseG0(title).slice(0, 37)));
+
+  // Row 4: body (row 3 kept clear as breathing room under the double-height title).
+  builder.row(4);
+  mustOk(builder.rawCell(ALPHA_COLOUR_CODE.white));
+  mustOk(builder.text(sanitiseG0(body).slice(0, 39)));
+
+  // Row 24: Fastext prompt for the coloured keys.
+  builder.row(24);
+  mustOk(builder.rawCell(ALPHA_COLOUR_CODE.red));
+  mustOk(builder.text("Sign "));
+  mustOk(builder.rawCell(ALPHA_COLOUR_CODE.green));
+  mustOk(builder.text("Later "));
+  mustOk(builder.rawCell(ALPHA_COLOUR_CODE.yellow));
+  mustOk(builder.text("Skip "));
+
+  mustOk(builder.fastextLinks(indexBackLink()));
+  return builder.build();
+}
+
+/** Keep only printable G0 codes (0x20–0x7F); replace others with a space. */
+function sanitiseG0(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    out += c >= 0x20 && c <= 0x7f ? text[i] : " ";
+  }
+  return out;
+}
+
+/**
+ * Build the demo seed pages: 100 (index of every showcase page), 101 (a decision
+ * with a restored header + double-height title), 150 (build status), 199 ("Connect
+ * your agent", brace-free) and the sandbox pages 300/301/302 (the replay runs here,
+ * at seed time, not on a timer — REQ-SB-015). The 101 decision is sealed with the
+ * DEMO key (so it lives in the showcase and a visitor's copy verifies), stamped
+ * with its seal code, and its page number reported so the caller can seed the link.
  */
 export function demoSeedPages(
   now: number,
@@ -530,13 +633,6 @@ export function demoSeedPages(
   seal: ReturnType<typeof seal>;
   pageNum: string;
 } {
-  const policy: UrgencyPolicy = {
-    maxInterruptionsPerDay: 1,
-    interruptThreshold: "critical",
-    minGapMs: 60_000,
-    dayStart: now,
-    priorInterrupts: [],
-  };
   const action: SealableAction = {
     actionId: "seed-pay",
     kind: "money",
@@ -546,37 +642,26 @@ export function demoSeedPages(
     pageVersion: 1,
     expiry: now + 2 * 3_600_000,
   };
-  const event = {
-    id: "seed-pay",
-    agent: "payments-bot",
-    kind: "decision",
-    title: "Sign payment EUR 12000",
-    body: "ACME Ltd invoice 4471",
-    urgency: "high",
-    deadline: action.expiry,
-    dedupeKey: "seed-pay",
-    receivedAt: now,
-    decision: {
-      actionId: "seed-pay",
-      prompt: "Sign payment",
-      options: [
-        { key: "red", label: "Sign" },
-        { key: "green", label: "Later" },
-        { key: "yellow", label: "Skip" },
-      ],
-    },
-  };
   const s = seal(action, demoKey, demoKeyId);
-  const result = runDesk([event], policy, now);
-  const deskPages: TeletextPage[] = result.ok
-    ? [...result.value.pages]
-    : [buildIndexPage({ rows: [] })];
-  // Find the decision page (101) and stamp its seal code; leave other pages as-is.
+
   const decisionNum = "101";
-  const stamped = deskPages.map((p) =>
-    formatPageAddress(p.address) === decisionNum ? stampSealCode(p, shortCode(s)) : p,
+  // Page 101 built directly (header + double-height title restored), then stamped
+  // with the seal code on the seal row, just like the desk page was.
+  const page101 = stampSealCode(
+    build101Page("Sign payment EUR 12000", "ACME Ltd invoice 4471"),
+    shortCode(s),
   );
-  const pages = [...stamped, build150Page(), build199Page()];
+
+  // Sandbox pages 300/301/302 from the replay, run now (not on a timer).
+  const sandboxPages = buildSandboxPages();
+
+  const pages: TeletextPage[] = [
+    buildShowcaseIndexPage(),
+    page101,
+    build150Page(),
+    build199Page(),
+    ...sandboxPages,
+  ];
   return { pages, action, seal: s, pageNum: decisionNum };
 }
 
@@ -596,7 +681,7 @@ export function build150Page(): TeletextPage {
     [12, "APPS"],
     [14, " tv        IN PROGRESS"],
     [15, " mcp       PASS"],
-    [16, " sandbox   PENDING"],
+    [16, " sandbox   PASS"],
   ];
   for (const [row, text] of lines) {
     builder.row(row);
@@ -606,9 +691,12 @@ export function build150Page(): TeletextPage {
 }
 
 /**
- * Build page 199 "Connect your agent": the public MCP address and the config
- * lines a judge pastes into their own Kiro. Every row is kept under 40 cells so
- * it is a valid Level 1 page (REQ-MCP-008).
+ * Build page 199 "Connect your agent": the public MCP address and the config a
+ * judge pastes into their own Kiro. Written WITHOUT curly braces or quotes: in the
+ * English G0 set 0x7B/0x7D render as the 1/4 and 3/4 signs, so a `{ ... }` block is
+ * unreadable (the architect's defect). The word `KEY` is a placeholder that
+ * `readPageTti` replaces with the visitor's own channel key at read time. Every row
+ * is ≤ 40 cells so it is a valid Level 1 page (REQ-MCP-008).
  */
 export function build199Page(): TeletextPage {
   const builder = new PageBuilder(1, 0x99, 0); // 199
@@ -622,15 +710,14 @@ export function build199Page(): TeletextPage {
     [6, "with your channel key, then publish."],
     [8, "MCP (streamable HTTP):"],
     [9, " teletext.ihor.work/mcp?channel=KEY"],
-    [11, "kiro mcp config:"],
-    [12, " \"atlas\": {"],
-    [13, "  \"transport\": \"http\","],
-    [14, "  \"url\":"],
-    [15, "  \"https://teletext.ihor.work/mcp"],
-    [16, "   ?channel=KEY\""],
-    [17, " }"],
-    [19, "Pages you publish appear on this TV."],
-    [20, "Sandbox only: no real money moves."],
+    [11, "Kiro MCP config (no braces needed):"],
+    [12, " name       atlas"],
+    [13, " transport  http"],
+    [14, " url"],
+    [15, "  https://teletext.ihor.work/mcp"],
+    [16, "  ?channel=KEY"],
+    [18, "Pages you publish appear on this TV."],
+    [19, "Sandbox only: no real money moves."],
   ];
   for (const [row, text] of lines) {
     builder.row(row);

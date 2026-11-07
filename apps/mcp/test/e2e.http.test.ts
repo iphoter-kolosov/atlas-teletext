@@ -15,11 +15,12 @@
  *      anonymous callers may not read, so the TV silently fell back to fixtures.
  *
  * Coverage (one test per architect bullet): connect; list tools; publish_page;
- * row-over-40 and non-G0 each return the fixing message; request_decision;
- * read_decision; another visitor cannot read or press; `?channel=X` isolation;
- * anonymous write to main refused; Bearer write to main works; showcase readable
- * by anyone; showcase press isolated per visitor; a changed amount kills the
- * seal; a seal is used once.
+ * row-over-40 and non-G0 each come back as isError with the fixing message;
+ * request_decision; read_decision; another visitor cannot read or press;
+ * `?channel=X` isolation; anonymous write to main refused; Bearer write to main
+ * works; showcase readable by anyone (incl. the sandbox pages 300/301/302);
+ * showcase press isolated per visitor; a changed amount kills the seal; a seal is
+ * used once; page 199 shows the visitor's own channel key.
  *
  * Channel keys below use the unambiguous alphabet (no 0/O, 1/I/L) so they are
  * accepted as-is by the server (REQ-SAFE-011).
@@ -48,6 +49,7 @@ type ToolContent = { type: string; text: string }[];
 
 interface ParsedTool {
   ok: boolean;
+  isError: boolean;
   num?: string;
   sealCode?: string;
   error?: { code: string; reason: string; row?: number; over?: number; col?: number; char?: string };
@@ -55,11 +57,12 @@ interface ParsedTool {
   key?: string;
 }
 
-function parseTool(result: { content: unknown }): ParsedTool {
+function parseTool(result: { content: unknown; isError?: unknown }): ParsedTool {
   const content = result.content as ToolContent;
   const first = content[0];
   if (!first) throw new Error("tool result has no content");
-  return JSON.parse(first.text) as ParsedTool;
+  const parsed = JSON.parse(first.text) as Omit<ParsedTool, "isError">;
+  return { ...parsed, isError: result.isError === true };
 }
 
 /** Connect a real SDK client over streamable HTTP, optionally with a Bearer token and channel. */
@@ -110,11 +113,12 @@ describe("e2e over real streamable HTTP", () => {
       }),
     );
     expect(res.ok).toBe(true);
+    expect(res.isError).toBe(false);
     expect(res.num).toBe("200");
     await client.close();
   });
 
-  it("a row over 40 cells returns the fixing message (row + over)", async () => {
+  it("a row over 40 cells returns isError with the fixing message (row + over)", async () => {
     const client = await connect({ token: MAIN_TOKEN });
     const res = parseTool(
       await client.callTool({
@@ -122,6 +126,7 @@ describe("e2e over real streamable HTTP", () => {
         arguments: { num: "201", rows: [{ row: 1, cells: ["x".repeat(45)] }] },
       }),
     );
+    expect(res.isError).toBe(true);
     expect(res.ok).toBe(false);
     expect(res.error?.code).toBe("ROW_OVERFLOW");
     expect(res.error?.row).toBe(1);
@@ -129,7 +134,7 @@ describe("e2e over real streamable HTTP", () => {
     await client.close();
   });
 
-  it("a non-G0 character returns the fixing message (row + col + char)", async () => {
+  it("a non-G0 character returns isError with the fixing message (row + col + char)", async () => {
     const client = await connect({ token: MAIN_TOKEN });
     const res = parseTool(
       await client.callTool({
@@ -137,6 +142,7 @@ describe("e2e over real streamable HTTP", () => {
         arguments: { num: "202", rows: [{ row: 2, cells: ["ok\u00e9"] }] }, // é is not G0
       }),
     );
+    expect(res.isError).toBe(true);
     expect(res.ok).toBe(false);
     expect(res.error?.code).toBe("CHAR_NOT_G0");
     expect(res.error?.row).toBe(2);
@@ -151,6 +157,7 @@ describe("e2e over real streamable HTTP", () => {
       await client.callTool({ name: "request_decision", arguments: decisionArgs("wire-1") }),
     );
     expect(made.ok).toBe(true);
+    expect(made.isError).toBe(false);
     expect(made.num).toBe("101");
     expect(typeof made.sealCode).toBe("string");
 
@@ -158,6 +165,7 @@ describe("e2e over real streamable HTTP", () => {
       await client.callTool({ name: "read_decision", arguments: { actionId: "wire-1" } }),
     );
     expect(read.state).toBe("pending");
+    expect(read.isError).toBe(false);
     await client.close();
   });
 
@@ -216,9 +224,9 @@ describe("e2e over real streamable HTTP", () => {
     expect(otherKey.status).toBe(404);
   });
 
-  it("showcase seed pages are readable by anyone (defect 3)", async () => {
+  it("showcase seed pages are readable by anyone, incl. sandbox 300/301/302 (defect 3 + REQ-SB-015)", async () => {
     for (const headers of [{}, { "x-atlas-channel": "QWER" }]) {
-      for (const num of ["100", "101", "150", "199"]) {
+      for (const num of ["100", "101", "150", "199", "300", "301", "302"]) {
         const res = await fetch(`${stand.url}/api/pages/${num}`, { headers });
         expect(res.status, `page ${num}`).toBe(200);
       }
@@ -229,6 +237,19 @@ describe("e2e over real streamable HTTP", () => {
     const body = (await meta.json()) as { actionId: string; state: string };
     expect(body.actionId).toBe("seed-pay");
     expect(body.state).toBe("pending");
+  });
+
+  it("page 199 shows the visitor's own channel key, not the KEY placeholder", async () => {
+    const withKey = await fetch(`${stand.url}/api/pages/199`, {
+      headers: { "x-atlas-channel": "AB4F2" },
+    });
+    expect(withKey.status).toBe(200);
+    const text = await withKey.text();
+    expect(text).toContain("AB4F2");
+    expect(text).not.toContain("channel=KEY");
+    // The config block must not contain curly braces (they render as 1/4, 3/4).
+    expect(text).not.toContain("{");
+    expect(text).not.toContain("}");
   });
 
   it("pressing a showcase decision is isolated per visitor", async () => {

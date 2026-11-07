@@ -1,0 +1,25 @@
+{
+  "name": "@atlas/sandbox",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --build",
+    "export": "node --import tsx src/export.ts"
+  },
+  "dependencies": {
+    "@atlas/editor": "workspace:*",
+    "@atlas/teletext": "workspace:*"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.0",
+    "@types/node": "^22.13.0",
+    "fast-check": "^3.22.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

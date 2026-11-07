@@ -1,19 +1,26 @@
 /**
  * tools.ts — the three MCP tools registered on an McpServer. One definition,
  * two transports (stdio + streamable HTTP). Each tool validates its input with a
- * zod schema and returns structured content; errors are returned in the tool
- * result (not thrown) so an agent reads the fix and retries once.
+ * zod schema and returns structured content.
+ *
+ * A contract failure (a row over 40 cells, a character outside G0, a used seal,
+ * a limit, a bad field) is returned as a tool result with `isError: true`, so a
+ * host surfaces it as an error while the SAME fixing payload (`{ ok:false, error }`
+ * with the row / over / col / char / field) still rides in the text content for the
+ * agent to read and retry once. Errors are NOT thrown — the agent reads the fix.
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
   type CallContext,
+  type DecisionState,
   type Engine,
   publishPage,
   readDecision,
   requestDecision,
 } from "./engine.js";
+import type { ContractError } from "./errors.js";
 
 const cellOp = z.union([z.string(), z.object({ attr: z.string() })]);
 const fastextLink = z.union([
@@ -54,8 +61,25 @@ const requestDecisionShape = {
 
 const readDecisionShape = { actionId: z.string() };
 
+/** A successful tool result: JSON text content, `isError` absent. */
 function jsonContent(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
+}
+
+/**
+ * A failed tool result: the same `{ ok:false, error }` fixing payload, but flagged
+ * `isError: true` so an MCP host treats it as an error (REQ-MCP, M3 part A.4).
+ */
+function jsonError(error: ContractError) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error }) }],
+    isError: true as const,
+  };
+}
+
+/** Decision states that are themselves a failure surfaced to the caller. */
+function isFailedDecisionState(state: DecisionState): boolean {
+  return state.state === "broken" || state.state === "expired";
 }
 
 /**
@@ -68,39 +92,41 @@ export function buildMcpServer(engine: Engine, contextFor: () => CallContext): M
   server.registerTool(
     "publish_page",
     {
-      description: "Validate and publish a Level 1 teletext page. Errors name the row, cells over, or offending character so you can fix and retry.",
+      description:
+        "Validate and publish a Level 1 teletext page. On a contract failure the result is isError with the row, cells over, or offending character so you can fix and retry.",
       inputSchema: publishPageShape,
     },
     async (args) => {
       const result = publishPage(engine, args, contextFor());
-      return result.ok
-        ? jsonContent({ ok: true, ...result.value })
-        : jsonContent({ ok: false, error: result.error });
+      return result.ok ? jsonContent({ ok: true, ...result.value }) : jsonError(result.error);
     },
   );
 
   server.registerTool(
     "request_decision",
     {
-      description: "Seal a decision action and lay it out on its 1xx page. Returns the page number and the short seal code shown on screen.",
+      description:
+        "Seal a decision action and lay it out on its 1xx page. Returns the page number and the short seal code; a contract failure comes back as isError with the fixing detail.",
       inputSchema: requestDecisionShape,
     },
     async (args) => {
       const result = requestDecision(engine, args, contextFor());
-      return result.ok
-        ? jsonContent({ ok: true, ...result.value })
-        : jsonContent({ ok: false, error: result.error });
+      return result.ok ? jsonContent({ ok: true, ...result.value }) : jsonError(result.error);
     },
   );
 
   server.registerTool(
     "read_decision",
     {
-      description: "Read the current state of a decision: unknown, pending, decided (with key + time), expired, or broken.",
+      description:
+        "Read the current state of a decision: unknown, pending, decided (with key + time), expired, or broken. A broken or expired seal comes back as isError.",
       inputSchema: readDecisionShape,
     },
     async (args) => {
       const state = readDecision(engine, args.actionId, contextFor());
+      if (isFailedDecisionState(state)) {
+        return { content: [{ type: "text" as const, text: JSON.stringify(state) }], isError: true as const };
+      }
       return jsonContent(state);
     },
   );
