@@ -1,11 +1,13 @@
 /**
- * decideInterrupts (REQ-AB-001..005) — the attention budget.
+ * decideInterrupts (REQ-AB-001..006) — the attention budget.
  *
- * A single deterministic pass over the totally-ordered queue. An event may
- * interrupt only if ALL of: urgency ≥ threshold; today's budget not spent;
- * at least minGapMs since the previous interrupt. Everything else waits on a
- * page; a would-be interrupt held by budget or gap is recorded with a reason.
- * Nothing is silently dropped.
+ * A single deterministic pass over the totally-ordered queue. A NON-critical
+ * event may interrupt only if ALL of: urgency ≥ threshold; today's budget not
+ * spent; at least minGapMs since the previous interrupt. A CRITICAL event always
+ * interrupts: it bypasses both the daily budget and the gap (REQ-AB-006), because
+ * the one thing the owner must never miss is a critical alert. Everything else
+ * waits on a page; a would-be interrupt held by budget or gap is recorded with a
+ * reason. Nothing is silently dropped.
  */
 
 import { type EditorError, type Result, err, ok } from "./errors.js";
@@ -37,6 +39,9 @@ export interface InterruptDecision {
   readonly interrupts: readonly Interrupt[];
   readonly heldBack: readonly HeldBack[];
 }
+
+/** The urgency that always breaks through the budget and the gap (REQ-AB-006). */
+const CRITICAL_RANK = urgencyRank.critical;
 
 /** Validate a policy before use (REQ-AB-001). */
 export function validatePolicy(policy: UrgencyPolicy): Result<UrgencyPolicy, EditorError> {
@@ -74,6 +79,14 @@ function interruptPageNumber(m: MergedEvent): string {
  * Decide interrupts for the queue at time `now`. `queued` must already be in the
  * REQ-Q-001 total order. Returns interrupts (in queue order) and the held-back
  * report. Deterministic: same inputs → same output.
+ *
+ * Eligibility:
+ * - Below threshold → not eligible; its home is a page (not heldBack).
+ * - Critical (urgency rank ≥ critical) → ALWAYS interrupts. It ignores the daily
+ *   budget and the minimum gap (REQ-AB-006). It still records its `at` and spends
+ *   a slot in `issued`, so a later non-critical event sees the gap it opened.
+ * - Otherwise → interrupts only if the budget is not spent AND the gap has elapsed;
+ *   held back with a reason if either fails.
  */
 export function decideInterrupts(
   queued: readonly MergedEvent[],
@@ -87,9 +100,25 @@ export function decideInterrupts(
   let lastAt = issued.length > 0 ? Math.max(...issued) : Number.NEGATIVE_INFINITY;
   const threshold = urgencyRank[policy.interruptThreshold];
 
+  const fire = (m: MergedEvent): void => {
+    interrupts.push({ eventDedupeKey: m.dedupeKey, pageNumber: interruptPageNumber(m), at: now });
+    issued.push(now);
+    lastAt = now;
+  };
+
   for (const m of queued) {
+    const rank = urgencyRank[m.urgency];
+
     // Below threshold: not eligible to interrupt; its home is a page (not heldBack).
-    if (urgencyRank[m.urgency] < threshold) continue;
+    if (rank < threshold) continue;
+
+    // Critical always breaks through: ignore budget and gap (REQ-AB-006). A critical
+    // event is the one thing the owner must never miss, so neither a spent budget nor
+    // an open gap may hold it back.
+    if (rank >= CRITICAL_RANK) {
+      fire(m);
+      continue;
+    }
 
     // Budget spent for today? The daily budget counts interrupts already issued
     // today (priorInterrupts) plus those issued in this run — a prior interrupt
@@ -104,9 +133,7 @@ export function decideInterrupts(
       continue;
     }
     // Interrupt.
-    interrupts.push({ eventDedupeKey: m.dedupeKey, pageNumber: interruptPageNumber(m), at: now });
-    issued.push(now);
-    lastAt = now;
+    fire(m);
   }
 
   return { interrupts, heldBack };

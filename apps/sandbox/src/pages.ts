@@ -87,9 +87,34 @@ function indexLinks(): FastextLink[] {
   return links;
 }
 
+/** The two-hour group a scripted event falls into (0..11). */
+const GROUP_SPAN_HOURS = 2;
+const GROUP_COUNT = 24 / GROUP_SPAN_HOURS; // 12 groups of two hours cover the whole day
+
 /**
- * Page 300 — "A day in the sandbox" (REQ-SB-011): a per-hour histogram of the
- * scripted day. The hour is derived from `receivedAt - dayStart` (never a clock).
+ * Count the scripted events into 12 two-hour groups. The group index is derived
+ * from `receivedAt - dayStart` (never a clock). Events outside 00:00–24:00 are
+ * clamped into the nearest group so the histogram total always equals the number
+ * of events (REQ-SB-011): nothing falls off the page.
+ */
+export function eventsPerTwoHourGroup(script: ReplayScript): number[] {
+  const groups = new Array<number>(GROUP_COUNT).fill(0);
+  for (const e of script.events) {
+    const ms = e.receivedAt - script.dayStart;
+    const hour = Math.floor(ms / 3_600_000);
+    let g = Math.floor(hour / GROUP_SPAN_HOURS);
+    if (g < 0) g = 0;
+    if (g >= GROUP_COUNT) g = GROUP_COUNT - 1;
+    groups[g] = (groups[g] ?? 0) + 1;
+  }
+  return groups;
+}
+
+/**
+ * Page 300 — "A day in the sandbox" (REQ-SB-011): a histogram of the scripted day
+ * in 12 two-hour groups, so all of a 24-hour day fits on the 23 body rows and the
+ * bars sum to the event count. The group is derived from `receivedAt - dayStart`
+ * (never a clock).
  */
 export function buildDayPage(script: ReplayScript): TeletextPage {
   const builder = new PageBuilder(3, 0x00, 0); // 300
@@ -99,27 +124,23 @@ export function buildDayPage(script: ReplayScript): TeletextPage {
   must(builder.rawCell(ALPHA_COLOUR_CODE.green));
   must(builder.text("300  A DAY IN THE SANDBOX"));
 
-  line(builder, 2, "cyan", "  Events per hour (scripted day)");
+  line(builder, 2, "cyan", "  Events per 2 hours (scripted day)");
 
-  // Count events per hour-of-day 0..23.
-  const perHour = new Array(24).fill(0) as number[];
-  for (const e of script.events) {
-    const ms = e.receivedAt - script.dayStart;
-    const hour = Math.floor(ms / 3_600_000);
-    if (hour >= 0 && hour < 24) perHour[hour] = (perHour[hour] ?? 0) + 1;
-  }
-  const maxCount = Math.max(1, ...perHour);
-  // Bar budget: "HH  nn  " is 8 cells; leave the rest for the bar within 39.
-  const barMax = WIDTH - 1 - 8;
+  const groups = eventsPerTwoHourGroup(script);
+  const maxCount = Math.max(1, ...groups);
+  // Bar budget: "HH-HH nn " is 9 cells; leave the rest for the bar within 39.
+  const barMax = WIDTH - 1 - 9;
 
   let row = 4;
-  for (let h = 0; h < 24 && row <= LAST_ROW; h++) {
-    const count = perHour[h] ?? 0;
-    if (count === 0) continue;
-    const barLen = Math.max(1, Math.round((count / maxCount) * barMax));
-    const hh = h.toString().padStart(2, "0");
+  for (let g = 0; g < GROUP_COUNT && row <= LAST_ROW; g++) {
+    const count = groups[g] ?? 0;
+    const startHour = g * GROUP_SPAN_HOURS;
+    const endHour = startHour + GROUP_SPAN_HOURS;
+    const hh = startHour.toString().padStart(2, "0");
+    const ee = endHour.toString().padStart(2, "0");
     const nn = count.toString().padStart(2, " ");
-    line(builder, row, "yellow", `${hh}  ${nn}  ${"#".repeat(barLen)}`);
+    const bar = count === 0 ? "" : "#".repeat(Math.max(1, Math.round((count / maxCount) * barMax)));
+    line(builder, row, "yellow", `${hh}-${ee} ${nn} ${bar}`);
     row += 1;
   }
 
@@ -128,13 +149,15 @@ export function buildDayPage(script: ReplayScript): TeletextPage {
 }
 
 /**
- * Page 301 — "Before / after" (REQ-SB-012): the before and after counts and how
- * many the budget held back. Integers only; no claim about the real fixture.
+ * Page 301 — "Before / after" (REQ-SB-012): the before count, the after count, and
+ * how many waited for the page. The three add up: before = after + waited, where
+ * `waited` is every accepted event that did NOT interrupt. There is no separate
+ * "held back" line — a held-back event is simply one that waited.
  */
 export function buildBeforeAfterPage(
   before: number,
   after: number,
-  heldBack: number,
+  waited: number,
 ): TeletextPage {
   const builder = new PageBuilder(3, 0x01, 0); // 301
   builder.cycleTime(20);
@@ -145,12 +168,13 @@ export function buildBeforeAfterPage(
 
   line(builder, 2, "cyan", "  The scripted day, budget off vs on");
   line(builder, 4, "white", `  Before (every ask):   ${before}`);
-  line(builder, 5, "white", `  After  (budget on):   ${after}`);
-  line(builder, 6, "white", `  Held back:            ${heldBack}`);
+  line(builder, 5, "white", `  After  (broke through): ${after}`);
+  line(builder, 6, "white", `  Waited for the page:   ${waited}`);
+  line(builder, 7, "green", "  Before = After + Waited");
 
   const saved = Math.max(0, before - after);
-  line(builder, 8, "green", `  The budget kept ${saved} asks off`);
-  line(builder, 9, "green", "  your phone.");
+  line(builder, 9, "green", `  The budget kept ${saved} asks off`);
+  line(builder, 10, "green", "  your phone.");
 
   must(builder.fastextLinks(indexLinks()));
   return builder.build();

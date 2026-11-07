@@ -11,14 +11,15 @@ It is packaged as the workspace package `@atlas/sandbox` with a public `src/inde
 import it and seed its pages into the showcase channel at start (REQ-SB-015). It depends only on the pure
 packages through their public `index.ts`:
 
-- `@atlas/editor` — `runDesk`, `AgentEvent`, `UrgencyPolicy`, `DeskResult`.
+- `@atlas/editor` — `decideInterrupts`, `mergeByDedupeKey`, `runDesk`, `AgentEvent`, `MergedEvent`,
+  `UrgencyPolicy`, `DeskResult`, `Interrupt`, `HeldBack`.
 - `@atlas/teletext` — `PageBuilder`, `encodeTti`, `TeletextPage`.
 
-`replay` performs no I/O and reads no clock. Time is the fixed `now` passed into `runDesk`, derived from the
-script, never `Date.now`. There is no randomness anywhere.
+`replay` performs no I/O and reads no clock. The only times it uses are the events' own `receivedAt` values
+and the script's `now`, never `Date.now`. There is no randomness anywhere.
 
 ```
-day-script.json ─load─▶ ReplayScript ─replay(script)─▶ ReplayResult { pages, interrupts, before, after, heldBack }
+day-script.json ─load─▶ ReplayScript ─replay(script)─▶ ReplayResult { pages, interrupts, before, after, waited, heldBack }
 real-...-2026-10.json ─load─▶ RealWeek ──────────────────────────────┐
                                                                       ▼
                              pages 300 / 301 / 302  ◀── page builders (PageBuilder)
@@ -36,7 +37,7 @@ apps/sandbox/
   src/
     index.ts        public API: replay, loadScript, loadRealWeek, buildSandboxPages, SANDBOX_* consts
     script.ts       ReplayScript / RealWeek types + loaders (pure parse + validate)
-    replay.ts       replay(script): feeds events through runDesk with the injected clock
+    replay.ts       replay(script): walks the day in time, deciding each merged event at its arrival
     pages.ts        buildDayPage(300), buildBeforeAfterPage(301), buildRealWeekPage(302)
     export.ts       writeTti(pages, dir): CLI entry for the `export` script (the only I/O module)
     *.test.ts, *.prop.test.ts
@@ -87,41 +88,57 @@ The loader reads the fixture as-is and never mutates it (REQ-SB-001).
 
 ```ts
 interface ReplayResult {
-  readonly pages: readonly TeletextPage[];      // 300, 301, 302 (and the desk's own pages are available)
-  readonly interrupts: readonly Interrupt[];    // those that passed the budget (after)
+  readonly pages: readonly TeletextPage[];      // 300, 301, 302
+  readonly interrupts: readonly Interrupt[];    // those that passed the budget (after), in fired order
+  readonly heldBack: readonly HeldBack[];        // would-be interrupts held by budget/gap
   readonly before: number;                      // every accepted event = one interruption
   readonly after: number;                       // interrupts.length
-  readonly heldBack: readonly HeldBack[];        // would-be interrupts held by budget/gap/threshold
-  readonly desk: DeskResult;                    // the raw desk result, for tests
+  readonly waited: number;                       // before - after (accepted asks that did not interrupt)
+  readonly desk: DeskResult;                    // the end-of-day desk result, for layout and tests
 }
 ```
 
 - `before` = number of **accepted** events (the desk's `rejected` are excluded; a rejected event was never
   a valid interruption). This is the "if every ask broke through" baseline.
-- `after` = `interrupts.length`. By construction `after ≤ before` (REQ-SB-008): every interrupt comes from
-  an accepted, queued event, and merging only reduces the count.
+- `after` = `interrupts.length`. By construction `after ≤ before` (REQ-SB-008): every interrupt comes from a
+  distinct merged event, and a merged event has at least one accepted source.
+- `waited` = `before - after`, the asks that did not interrupt (page 301's third count; `before = after +
+  waited`).
 
 ---
 
-## replay(script)
+## replay(script) — walking the day in time (REQ-SB-019)
 
 ```ts
-function replay(script: ReplayScript): ReplayResult
+function replay(script: ReplayScript, realWeek: RealWeek): ReplayResult
 ```
 
-1. Call `runDesk(script.events, script.policy, script.now)` — the single deterministic pass
-   (validate → merge → order → decideInterrupts → layout). No clock, no randomness.
-2. If `runDesk` fails (every event invalid), throw with the reason code — a scripted day is authored, so a
-   total failure is a bug, not a runtime condition. (Individual rejects are kept in `desk.rejected`.)
-3. `before` = `desk` accepted count. Because `runDesk` does not expose the accepted array directly, the
-   count is `script.events.length - desk.rejected.length`.
-4. `after` = `desk.interrupts.length`; `heldBack` = `desk.heldBack`.
-5. Build pages 300/301/302 from the script, the desk result, and the real week (passed in or loaded by the
-   caller for page 302). Return `{ pages, interrupts, before, after, heldBack, desk }`.
+The old implementation called `runDesk(events, policy, script.now)` once, deciding the whole day at the
+end-of-day instant. Every eligible event then competed at a single `now`, so after the first interrupt the
+minimum gap (`now - lastAt < minGapMs`) blocked every other candidate and the day produced exactly one
+interruption. That is the bug the architect found.
 
-Determinism (REQ-SB-006): `runDesk` is already deterministic; the page builders read only the inputs; no
-step reads the clock or randomness. Replaying the same `script` twice therefore yields identical pages, so
-`encodeTti` of each page is byte-identical.
+The fix walks the day:
+
+1. `merged = mergeByDedupeKey(script.events)`.
+2. For each merged event, compute its **arrival** = the earliest `receivedAt` across its `sourceIds` (when it
+   first appeared). Sort the merged events by `(arrival asc, dedupeKey asc)` — a total order, so the walk is
+   deterministic and byte-stable (REQ-SB-006).
+3. Walk in that order with a running `priorInterrupts` list (seeded from `policy.priorInterrupts`). For each
+   merged event call `decideInterrupts([m], { ...policy, priorInterrupts }, arrival)` — i.e. decide **this**
+   event at **its own** arrival time, carrying forward every interrupt issued so far. Because each merged
+   event is decided exactly once, a prior interrupt is never double-counted against the budget; the gap and
+   budget play out across the day; the critical bypass (REQ-AB-006) fires even when the budget is spent.
+   Append any interrupt's `at` to `priorInterrupts` and collect interrupts / held-back entries.
+4. Run one end-of-day `runDesk(script.events, policy, script.now)` to get `desk` (pages + `rejected`) for the
+   page layout and the reachability tests. Its own interrupt decision is NOT used — the walk is the source of
+   truth for interrupts/heldBack.
+5. `before = script.events.length - desk.rejected.length`; `after = interrupts.length`;
+   `waited = before - after`. Build pages 300/301/302 and return.
+
+Determinism (REQ-SB-006): merge is order-independent, the arrival sort is a total order, `decideInterrupts`
+is a pure function, and the page builders read only the inputs. Replaying the same `script` twice yields
+identical pages, so `encodeTti` of each page is byte-identical.
 
 ---
 
@@ -133,16 +150,21 @@ reach a cell (REQ-SB-014). Column width is capped at 39 after a one-cell colour 
 
 ### Page 300 — "A day in the sandbox" (REQ-SB-011)
 
-Header row 0: `300  A DAY IN THE SANDBOX`. A per-hour histogram of the scripted day: for each hour
-`00..23` that has at least one event, a row `HH  nn  <bar>` where `nn` is the count and `<bar>` is a run of
-block characters (G0 `#`), capped so the row fits in 40 cells. The hour is derived from
-`(event.receivedAt - script.dayStart)` so it does not read the clock.
+Header row 0: `300  A DAY IN THE SANDBOX`. A histogram of the scripted day in **twelve two-hour groups**
+(`00-02` … `22-24`), one row per group: `HH-EE  nn <bar>` where `nn` is the count and `<bar>` is a run of
+block characters (G0 `#`), capped so the row fits in 40 cells. The group is derived from
+`(event.receivedAt - script.dayStart)` (never a clock) and clamped into `[0, 11]`. Because all twelve groups
+fit in the 23 body rows and every event is clamped into a group, the bars sum to exactly the event count —
+the earlier defect (hours after 20 fell off, so the page summed to 56 of 60) is gone. `eventsPerTwoHourGroup`
+is exported so a test can assert the sum equals `script.events.length`.
 
 ### Page 301 — "Before / after" (REQ-SB-012)
 
-Header row 0: `301  BEFORE / AFTER`. Lines: the before count, the after count, the number held back, and a
-one-line note on what the budget did (e.g. "budget kept N asks off your phone"). All integers, no claims
-about the real fixture.
+Header row 0: `301  BEFORE / AFTER`. Three counts that add up: `Before (every ask)`, `After (broke through)`,
+and `Waited for the page` = before − after, plus the visible identity `Before = After + Waited` and a one-line
+note on what the budget saved. There is no separate "held back" line: a held-back ask is simply one that
+waited, so listing it as well would double-count (the earlier defect: Before 60, After 1, Held back 8 did not
+add up).
 
 ### Page 302 — "Real week" (REQ-SB-013)
 
@@ -184,7 +206,7 @@ export artefacts for the vbit2 loader, not the live showcase pages (those are st
 
 ## Determinism & purity summary
 
-- No `Date.now`, no `Math.random` anywhere in `src` except nothing — the export CLI uses only fixed data.
+- No `Date.now`, no `Math.random` anywhere in `src`.
 - `replay` and the page builders are pure functions of their inputs.
 - The real fixture is read-only; the scripted fixture carries `fictional: true`.
 - Every page goes through `PageBuilder`, so the 40-cell and G0 guarantees are enforced by the builder, and

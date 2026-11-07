@@ -77,24 +77,36 @@ a non-negative integer), a minimum urgency that is allowed to interrupt (`interr
 and a minimum spacing between interruptions (`minGapMs`, a non-negative integer — "one interrupt per window").
 
 ### REQ-AB-002
-WHEN the desk decides interruptions for a window, THE SYSTEM SHALL mark an event as an **interrupt** only if
-ALL of: its urgency ≥ `interruptThreshold`; the number of interrupts already issued today is below
-`maxInterruptionsPerDay`; and at least `minGapMs` has elapsed since the previous interrupt. Everything else
-waits on a page.
+WHEN the desk decides interruptions for a window, THE SYSTEM SHALL mark a **non-critical** event as an
+**interrupt** only if ALL of: its urgency ≥ `interruptThreshold`; the number of interrupts already issued today
+is below `maxInterruptionsPerDay`; and at least `minGapMs` has elapsed since the previous interrupt. Everything
+else waits on a page. (Critical events are governed by REQ-AB-006.)
 
 ### REQ-AB-003
-THE SYSTEM SHALL never issue more than `maxInterruptionsPerDay` interrupts for a given day, regardless of how
-many events qualify.
+THE SYSTEM SHALL never issue more than `maxInterruptionsPerDay` **non-critical** interrupts for a given day,
+regardless of how many non-critical events qualify. Critical interrupts (REQ-AB-006) are not bounded by this
+limit, so the total number of interrupts in a day MAY exceed `maxInterruptionsPerDay` by the number of critical
+events, and never otherwise.
 
 ### REQ-AB-004
-WHEN an event qualifies on urgency but is held back by the limit or the gap, THE SYSTEM SHALL record it in a
-**held-back report** with a reason code (`BUDGET_EXHAUSTED`, `GAP_NOT_ELAPSED`, or `BELOW_THRESHOLD`) and the
-event id. Nothing is silently dropped: every accepted event is either on a page, interrupting, or in the
-held-back report with a reason.
+WHEN a **non-critical** event qualifies on urgency but is held back by the limit or the gap, THE SYSTEM SHALL
+record it in a **held-back report** with a reason code (`BUDGET_EXHAUSTED`, `GAP_NOT_ELAPSED`, or
+`BELOW_THRESHOLD`) and the event id. Nothing is silently dropped: every accepted event is either on a page,
+interrupting, or in the held-back report with a reason. A critical event (REQ-AB-006) is never held back.
 
 ### REQ-AB-005
 THE SYSTEM SHALL be deterministic: the same events, same policy, same `now` produce the same interrupts and the
 same held-back report.
+
+### REQ-AB-006 — critical always breaks through
+WHEN an event's urgency is `critical`, THE SYSTEM SHALL mark it as an **interrupt** regardless of the daily
+budget (`maxInterruptionsPerDay`) and regardless of the minimum gap (`minGapMs`). A critical event is the one
+thing the owner must never miss, so neither a spent budget nor an open gap may hold it back, and a critical
+event SHALL NEVER appear in the held-back report. A fired critical interrupt still records its time, so it
+advances the gap and spends a slot the way any interrupt does for the *next* event's budget/gap arithmetic —
+it simply cannot itself be refused. (Implication of REQ-AB-003: the daily cap bounds only non-critical
+interrupts; critical events are additive on top.) A critical event below `interruptThreshold` is impossible,
+because `critical` is the highest urgency, so a valid threshold is always ≤ critical.
 
 ---
 
@@ -149,9 +161,11 @@ FOR ALL event sets: merging the set, then merging the result again, yields an eq
 ### REQ-PROP-E3 (merge order-independent)
 FOR ALL event sets and all permutations of them: the merged result is equal.
 
-### REQ-PROP-E4 (budget never exceeded)
-FOR ALL event sets and policies: the number of interrupts is ≤ `maxInterruptionsPerDay`, and consecutive
-interrupts are at least `minGapMs` apart, and every interrupt has urgency ≥ `interruptThreshold`.
+### REQ-PROP-E4 (budget bounds the non-critical interrupts)
+FOR ALL event sets and policies: the number of **non-critical** interrupts is ≤ `maxInterruptionsPerDay`;
+consecutive **non-critical** interrupts are at least `minGapMs` apart; every interrupt has urgency ≥
+`interruptThreshold`; and every **critical** event at/above threshold interrupts (REQ-AB-006). The total
+interrupt count is therefore ≤ `maxInterruptionsPerDay` + (number of critical interrupts).
 
 ### REQ-PROP-E5 (ordering holds)
 FOR ALL event sets: the events on pages appear in the total order of REQ-Q-001.

@@ -73,6 +73,26 @@ function stampSealCode(page: TeletextPage, sealCode: string): TeletextPage {
   return { ...page, rows };
 }
 
+/**
+ * Return a copy of `page` with a header on row 0: "<num>  DECISIONS" in green,
+ * matching the showcase 101 seed page. The editor's magazine layout starts at
+ * row 1 and leaves row 0 blank, so a live `request_decision` page rendered through
+ * the layout had no header (the architect's defect). This gives it the same header
+ * row as the showcase, by page number, without touching the editor. Pure.
+ */
+function withDecisionHeader(page: TeletextPage): TeletextPage {
+  const num = formatPageAddress(page.address);
+  const label = `${num}  DECISIONS`.slice(0, 39);
+  const cells: number[] = new Array(40).fill(0x20);
+  cells[0] = ALPHA_COLOUR_CODE.green; // one-cell colour attribute
+  for (let i = 0; i < label.length && i + 1 < 40; i++) {
+    cells[i + 1] = label.charCodeAt(i);
+  }
+  const headerRow: TeletextRow = { cells, isDoubleHeightShadow: false };
+  const rows = page.rows.map((r, i) => (i === 0 ? headerRow : r));
+  return { ...page, rows };
+}
+
 // ---------------------------------------------------------------------------
 // publish_page
 // ---------------------------------------------------------------------------
@@ -183,8 +203,13 @@ export function requestDecision(
   if (!laidOut) {
     return fail({ code: "SCHEMA_INVALID", reason: "decision produced no page", field: "options" });
   }
+  // The editor's magazine layout starts at row 1 and leaves row 0 blank; a live
+  // decision page must carry the same header row as the showcase 101 (the
+  // architect found live request_decision pages had no header). Add it before the
+  // seal stamp so the page reads "<num>  DECISIONS" on row 0 like the seed page.
+  const withHeader = withDecisionHeader(laidOut);
   // Stamp the seal code so the decision page shows what the seal is bound to.
-  const decisionPage = stampSealCode(laidOut, code);
+  const decisionPage = stampSealCode(withHeader, code);
   const num = formatPageAddress(decisionPage.address);
 
   const tti = encodeTti(decisionPage);

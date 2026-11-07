@@ -36,9 +36,8 @@ reader can mistake the scripted day for the real totals of REQ-SB-001.
 ## 2. Replay
 
 ### REQ-SB-004
-WHEN `replay(script)` is called, THE SYSTEM SHALL feed the script's events through `runDesk` of
-`@atlas/editor` with an injected clock, and SHALL NOT call `Date.now`, `Math.random`, or any other source
-of nondeterminism.
+WHEN `replay(script)` is called, THE SYSTEM SHALL feed the script's events through the editor (`@atlas/editor`)
+with an injected clock, and SHALL NOT call `Date.now`, `Math.random`, or any other source of nondeterminism.
 
 ### REQ-SB-005
 THE output of `replay` SHALL include: the list of teletext pages produced for the day, the interruptions
@@ -60,7 +59,18 @@ THE **after** count SHALL never exceed the **before** count.
 ### REQ-SB-009
 WHEN an event's urgency meets the policy threshold and the budget and gap allow it, THE SYSTEM SHALL NOT
 delay that interruption past the policy's limits; an urgent event that the policy admits SHALL appear as an
-interruption at the replay time, not be held back for a reason other than budget/gap.
+interruption, not be held back for a reason other than budget/gap. A `critical` event SHALL always appear as
+an interruption (REQ-AB-006) and SHALL NEVER be held back.
+
+### REQ-SB-019 — walk the day in time (the fix for "one interruption all day")
+THE replay SHALL NOT decide the whole day at a single instant. It SHALL walk the merged events **in the order
+they arrived** (ascending `receivedAt`, ties broken by `dedupeKey` for a total order) and SHALL decide each
+merged event at **its own arrival time** (the earliest `receivedAt` across the merged sources), carrying the
+interrupts already issued forward as the policy's `priorInterrupts`. This way the daily budget and the minimum
+gap play out across the day as they would live — not all competing at one `now`, where the gap would block
+everything after the first — and the critical bypass (REQ-AB-006) reaches the owner even when the budget is
+spent or the gap is open. The walk SHALL remain deterministic (REQ-SB-006): same script → same interrupts,
+same counters, same bytes.
 
 ---
 
@@ -72,12 +82,17 @@ row exceeds 40 cells, every page is 24 usable rows plus the header, and every pa
 `.tti`.
 
 ### REQ-SB-011
-THE SYSTEM SHALL produce page **300 "A day in the sandbox"**: a timeline of the scripted day by hour (how
-many events arrived each hour of the scripted day).
+THE SYSTEM SHALL produce page **300 "A day in the sandbox"**: a histogram of the scripted day grouped into
+**twelve two-hour groups** (`00-02`, `02-04`, … `22-24`), so the whole 24-hour day fits in the 23 body rows.
+The group of an event is derived from `receivedAt - dayStart` (never a clock) and clamped into `[0, 11]`, so
+the histogram bars SHALL sum to exactly the number of scripted events — nothing falls off the page.
 
 ### REQ-SB-012
-THE SYSTEM SHALL produce page **301 "Before / after"** for the scripted day: the before count, the after
-count, and the number held back, so the judge sees what the budget changed.
+THE SYSTEM SHALL produce page **301 "Before / after"** for the scripted day showing three counts that add up:
+the **before** count (every accepted event is one ask), the **after** count (asks that broke through the
+budget), and **"waited for the page"** = before − after (every accepted ask that did not interrupt). The page
+SHALL make the identity visible (`before = after + waited`). There SHALL NOT be a separate "held back" line: a
+held-back ask is simply one that waited, so counting it separately would double-count.
 
 ### REQ-SB-013
 THE SYSTEM SHALL produce page **302 "Real week"**: the per-day totals from the real fixture (REQ-SB-001),
@@ -116,3 +131,11 @@ THE test suite SHALL prove, property-based where it fits: (a) the same script gi
 (REQ-SB-006); (b) no decision event is lost by the replay (REQ-SB-007); (c) the after count never exceeds
 the before count (REQ-SB-008); (d) every page passes the page contract (REQ-SB-014); (e) urgent events the
 policy admits are not delayed past the policy limit (REQ-SB-009).
+
+### REQ-SB-020 — hand-computed timeline and day-script guards
+THE test suite SHALL include (a) a small, hand-authored script with events at known times whose expected
+interrupt/wait outcome is computed from the rules (REQ-AB-002/006), not read back from the code, proving that
+more than one interruption happens across a day, that the gap and budget hold back the right non-critical
+events, and that a critical event breaks through a spent budget; and (b) assertions on the real day-script
+fixture that every critical event's dedupeKey is among the interrupts, that `after` is at least the number of
+critical events, and that the page-300 histogram sums to the scripted event count (REQ-SB-011).
