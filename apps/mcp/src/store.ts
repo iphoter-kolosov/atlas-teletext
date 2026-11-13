@@ -57,6 +57,12 @@ export interface StoredAction {
    * fixtures may omit it); stored as null when absent.
    */
   pageNum?: string | null;
+  /**
+   * Short seal code (6 hex) of the previously SIGNED version that the current
+   * pending version replaced (mcp-contract REQ-BRK-001). Null/absent when no
+   * signed action was changed under the viewer.
+   */
+  brokenSeal?: string | null;
 }
 
 const SCHEMA = `
@@ -88,6 +94,7 @@ CREATE TABLE IF NOT EXISTS actions (
   chosenKey TEXT,
   decidedAt INTEGER,
   pageNum TEXT,
+  brokenSeal TEXT,
   PRIMARY KEY (channelId, actionId)
 );
 CREATE TABLE IF NOT EXISTS used_seals (
@@ -159,6 +166,7 @@ function toStoredAction(row: Row): StoredAction {
     chosenKey: asNullableString(row["chosenKey"], "chosenKey"),
     decidedAt: asNullableNumber(row["decidedAt"], "decidedAt"),
     pageNum: asNullableString(row["pageNum"], "pageNum"),
+    brokenSeal: asNullableString(row["brokenSeal"], "brokenSeal"),
   };
 }
 
@@ -168,6 +176,20 @@ export class Store {
   constructor(path = ":memory:") {
     this.db = new DatabaseSync(path);
     this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /**
+   * Bring a database file created by an older build up to the current schema
+   * (REQ-BRK-007). `CREATE TABLE IF NOT EXISTS` never alters an existing table,
+   * so a file written before `brokenSeal` existed would fail every INSERT.
+   */
+  private migrate(): void {
+    const cols = this.db.prepare("PRAGMA table_info(actions)").all() as Row[];
+    const names = new Set(cols.map((c) => asString(c["name"], "name")));
+    if (!names.has("brokenSeal")) {
+      this.db.exec("ALTER TABLE actions ADD COLUMN brokenSeal TEXT");
+    }
   }
 
   close(): void {
@@ -230,8 +252,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO actions
-         (channelId, actionId, kind, amount, currency, recipient, pageVersion, expiry, mac, keyId, state, chosenKey, decidedAt, pageNum)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (channelId, actionId, kind, amount, currency, recipient, pageVersion, expiry, mac, keyId, state, chosenKey, decidedAt, pageNum, brokenSeal)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         a.channelId,
@@ -248,6 +270,7 @@ export class Store {
         a.chosenKey,
         a.decidedAt,
         a.pageNum ?? null,
+        a.brokenSeal ?? null,
       );
   }
 
@@ -279,6 +302,10 @@ export class Store {
       .run(amount, channelId, actionId);
   }
 
+  /**
+   * Record the human's decision. Any decision (sign or skip) also clears a
+   * recorded `brokenSeal`: the new version has been seen and answered (REQ-BRK-005).
+   */
   recordDecision(
     channelId: string,
     actionId: string,
@@ -287,7 +314,7 @@ export class Store {
   ): void {
     this.db
       .prepare(
-        "UPDATE actions SET state = 'decided', chosenKey = ?, decidedAt = ? WHERE channelId = ? AND actionId = ?",
+        "UPDATE actions SET state = 'decided', chosenKey = ?, decidedAt = ?, brokenSeal = NULL WHERE channelId = ? AND actionId = ?",
       )
       .run(chosenKey, decidedAt, channelId, actionId);
   }
@@ -303,6 +330,17 @@ export class Store {
       .prepare("INSERT OR IGNORE INTO used_seals (channelId, actionId, usedAt) VALUES (?, ?, ?)")
       .run(channelId, actionId, usedAt);
     return Number(res.changes) === 1;
+  }
+
+  /**
+   * Forget the used mark of an action. Called only when `request_decision` stores
+   * a NEW version (different seal) of the action, so that version can be decided;
+   * the old seal can no longer verify because its mac no longer matches (REQ-BRK-001).
+   */
+  clearSealUsed(channelId: string, actionId: string): void {
+    this.db
+      .prepare("DELETE FROM used_seals WHERE channelId = ? AND actionId = ?")
+      .run(channelId, actionId);
   }
 
   isSealUsed(channelId: string, actionId: string): boolean {

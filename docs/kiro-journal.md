@@ -619,3 +619,65 @@ Changed:
 
 ### Architect fix after Task 18 (13.11.2026)
 One test of 141 failed: `edge(0, …)` returned -0 because `Math.ceil(-0.5)` is -0 in JavaScript, and `toBe(0)` uses Object.is. One-line fix in `glyph-raster.ts` (`+ 0`). Kiro's property tests found nothing wrong in the geometry itself; the failure was the sign of zero. After the fix: 141/141, typecheck clean, live bundle index-C9reyPZ1.js, re-recorded at 1920x1080 in film mode: "EUR" and "invoice" read correctly.
+
+## 2026-11-13 · two defects from the 1920 × 1080 submission recording
+
+Written without a shell (read/write tools only): nothing below was run. The architect runs
+`pnpm --filter @atlas/mcp test` and `pnpm --filter @atlas/tv test --run`. Spec first (`mcp-contract` §9
+REQ-BRK-001…007, `tv-ui` REQ-FILM-001/005/006), then tasks (T-BRK-01, Tasks 19–20), then code and tests.
+
+### Defect 1 — a signed action changed under the viewer looked like a fresh request
+- **Symptom:** sign EUR 12000, then the same agent calls `request_decision` for the same `actionId` with 99000.
+  The page shows 99000, a new seal code, no SIGNED, pending again. Correct state, but nothing told the viewer
+  that a signed action had been changed.
+- **Cause:** `requestDecision` ended in `putAction` (`INSERT OR REPLACE`) with `state: "pending"`. The old row,
+  including the seal that had been signed, was overwritten and nothing kept it, so neither `read_decision` nor
+  the page could mention it. Not a seal bug: the seal did what it should.
+- **A second defect behind it:** the one-time used mark (`used_seals`) was never cleared on re-request, so the
+  new version looked pending but a press on it returned `SEAL_ALREADY_USED`. "Keep the notice until the new
+  version is signed or skipped" could never have happened. Found by reading `pressDecisionKey`/`markSealUsed`
+  while tracing the fix; no existing test re-requested after a press.
+- **Fix:** `actions.brokenSeal` (nullable, with an `ALTER TABLE` migration for existing DB files). On
+  re-request, a different seal over a `decided` action records the previous short code; a pending replaced
+  version keeps the existing one; an identical seal changes nothing. A new version clears the used mark.
+  `read_decision` returns `{ state: "pending", brokenSeal }`. Row 23 (under the seal row 22) carries
+  red (0x01) + flash (0x08) + `SEAL BROKEN - was D1C21A`; a sign or skip clears the field and blanks that row,
+  only if it is the broken-seal row.
+- **Behaviour change to know about:** an identical re-request of a *decided* action now leaves it decided. Before
+  it reset it to pending while the used mark stayed, a state that could never be signed again.
+- **Assumption:** row 23 is free on a decision page (the layout fills from row 1; the TV's result line already
+  uses row 23). A prompt long enough to reach row 23 would lose that row to the notice.
+- **Tests:** `apps/mcp/test/broken-seal.contract.test.ts`: changed amount, changed recipient, identical
+  re-request (decided and pending), change of a never-signed action (no notice), second change (keeps the
+  original code), sign and skip clear it, replay still `SEAL_ALREADY_USED`, DB migration.
+
+### Defect 2 — film mode cut the top of row 0 at 1920 × 1080
+- **Symptom:** the tops of "101 DECISIONS" and the clock touch or are cut by the window edge.
+- **What I checked first:** the row maths was already right. At 1920 × 1080 film mode gave a 1440 × 1080 box
+  and `filmScreenSize` mapped rows 0…24 inside it exactly. So a test of the maths alone would have passed on
+  the broken build. The defect had to be in what the maths does not cover: the box was exactly the window
+  height (row 0 glyph tops sit on the cell's first pixel row, so there was zero slack above them); it was placed
+  by flex centring in `#app` / `.tv-wrapper` (`max-height: 100%`), which depends on parent heights; and `mount`
+  ran once at start, so a window that became shorter later (fullscreen, toolbar, scrollbar) left an oversized
+  box clipped equally at top and bottom.
+- **Not verified:** which of these hit the recording. I cannot open a browser here. All three are removed, so
+  the fix does not depend on the answer, but the architect should re-record to confirm.
+- **Fix:** `filmScreenSize` now builds the screen from whole-pixel cells with a 4 px inset
+  (`FILM_MIN_INSET`): 1920 × 1080 → 35 × 42 px cells, 1400 × 1050 box at (260, 15); 1366 × 768 → 25 × 30,
+  1000 × 750 at (183, 9). The wrapper is `position: fixed` at those integer offsets and a `resize` listener
+  re-mounts and repaints (removed in `destroy()`). The screen is 30 px shorter than the window at 1080 on
+  purpose; that is the price of a guaranteed gap. The grid has 25 rows (0…24), not 24; all 25 are checked.
+- **Tests:** `film.test.ts` (sizes, inset, integer offsets, tiny windows throw), `film-rows.test.ts` (the check
+  asked for: at 1920 × 1080 and 1366 × 768 the first and last rows are fully inside the box, each row owns
+  exactly `cellH` screen rows, rows 0 and 24 are painted over the full canvas height, the box is inside the
+  window, the header text top is ≥ 4 px from the edge), `app.film.test.ts` (fixed placement, re-layout on
+  resize), `glyph-1080.test.ts` (new film size 1400 × 1050; glyph checks unchanged).
+- **Lesson:** a check written from the same maths as the code cannot find a layout defect. The test that pays
+  is the one that states the visible promise (a gap above row 0, a box inside the window after a resize), not
+  the formula.
+
+### Tooling note
+- `str_replace` / `fs_append` were denied again, as predicted in the 2026-11-06 notes, so `store.ts`,
+  `engine.ts`, `tools.ts`, `film.ts`, `app.ts`, `style.css`, the touched tests, the mcp-contract and tv-ui
+  spec docs and this journal were rewritten whole, the same content plus the changes above. A `git diff` on this
+  file should show only the new entry.

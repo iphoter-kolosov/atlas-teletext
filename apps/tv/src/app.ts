@@ -9,12 +9,15 @@
  * repaint() repaints the clock AFTER the full page paint, otherwise the full
  * paint (fired by FLASH_TICK every 500 ms) wipes the clock out of row 0.
  *
- * Film mode (REQ-FILM-001…004, `?film=1`): the screen fills the window height at 4:3,
- * the remote panel (with the language buttons) is hidden, the cursor is hidden over the
- * screen. The keyboard handler is attached to the window exactly as in normal mode, so
- * digits and the R/G/Y/C keys keep working.
+ * Film mode (REQ-FILM-001…006, `?film=1`): the screen is made of whole-pixel cells and
+ * sits at an integer offset with a few pixels of black above row 0 and below row 24
+ * (film.ts); it is placed with `position: fixed`, not by flex centring, and is laid out
+ * again on every window resize. The remote panel (with the language buttons) is hidden,
+ * the cursor is hidden over the screen. The keyboard handler is attached to the window
+ * exactly as in normal mode, so digits and the R/G/Y/C keys keep working.
  */
 import { computeScreenModel } from "@atlas/teletext";
+import { filmScreenSize } from "./film.js";
 import { CanvasRenderer } from "./renderer/canvas-renderer.js";
 import { paintClock, startClock } from "./renderer/clock.js";
 import { playChannelChange, prefersReducedMotion } from "./renderer/fx.js";
@@ -27,7 +30,7 @@ import { createScreenMirror } from "./screen-mirror.js";
 import { TvStateBus, initialState } from "./state/tv-state.js";
 
 export interface AppOptions {
-  /** Film mode for recording (REQ-FILM-001…004). Default false. */
+  /** Film mode for recording (REQ-FILM-001…006). Default false. */
   readonly film?: boolean;
 }
 
@@ -41,6 +44,7 @@ export class App {
   private _stopClock: (() => void) | null = null;
   private _stopKeyboard: (() => void) | null = null;
   private _flashTimer: ReturnType<typeof setInterval> | null = null;
+  private _onResize: (() => void) | null = null;
 
   constructor(container: HTMLElement, options: AppOptions = {}) {
     this._container = container;
@@ -107,17 +111,32 @@ export class App {
     wrapper.appendChild(remoteContainer);
     this._container.appendChild(wrapper);
 
-    // ---- Mount renderer ----
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    this._renderer.mount(canvas, vw, vh, { film });
+    // ---- Mount renderer and size the screen ----
+    // Called at start and, in film mode, on every window resize (REQ-FILM-005).
+    const layout = (): void => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      this._renderer.mount(canvas, vw, vh, { film });
 
-    // FX canvas must match main canvas CSS dimensions
-    fxCanvas.width = canvas.width;
-    fxCanvas.height = canvas.height;
-    fxCanvas.style.width = canvas.style.width;
-    fxCanvas.style.height = canvas.style.height;
-    fxCanvas.style.imageRendering = "pixelated";
+      // FX canvas must match main canvas CSS dimensions
+      fxCanvas.width = canvas.width;
+      fxCanvas.height = canvas.height;
+      fxCanvas.style.width = canvas.style.width;
+      fxCanvas.style.height = canvas.style.height;
+      fxCanvas.style.imageRendering = "pixelated";
+
+      if (film) {
+        // Fixed placement at whole-pixel offsets: no flex centring, no dependence on a
+        // parent's height (REQ-FILM-001, REQ-FILM-005).
+        const size = filmScreenSize(vw, vh);
+        wrapper.style.position = "fixed";
+        wrapper.style.left = `${size.offsetX}px`;
+        wrapper.style.top = `${size.offsetY}px`;
+        wrapper.style.width = `${size.cssW}px`;
+        wrapper.style.height = `${size.cssH}px`;
+      }
+    };
+    layout();
 
     // ---- Repaint function ----
     const repaint = (): void => {
@@ -141,6 +160,16 @@ export class App {
       mirror.update(page);
       remote.updateFastext(page);
     };
+
+    // Film mode: a window that changes size after load (fullscreen, toolbar, scrollbar)
+    // must not leave a stale, oversized screen clipped at the top and bottom.
+    if (film) {
+      this._onResize = () => {
+        layout();
+        repaint();
+      };
+      window.addEventListener("resize", this._onResize);
+    }
 
     // ---- Subscribe to bus events ----
 
@@ -186,6 +215,10 @@ export class App {
   destroy(): void {
     this._stopClock?.();
     this._stopKeyboard?.();
+    if (this._onResize !== null) {
+      window.removeEventListener("resize", this._onResize);
+      this._onResize = null;
+    }
     if (this._flashTimer !== null) {
       clearInterval(this._flashTimer);
       this._flashTimer = null;

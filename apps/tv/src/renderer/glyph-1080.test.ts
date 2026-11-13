@@ -12,6 +12,9 @@
  * For every source pixel of the 6 × 10 cell (gap column and gap row included) we collect
  * the screen pixels that land in it; there must be at least one, and all of them must be
  * foreground iff the source pixel is on.
+ *
+ * Film mode sizes the screen from whole-pixel cells with a safe inset (REQ-FILM-001):
+ * 1400 × 1050 at 1920 × 1080 (it was 1440 × 1080, with row 0 on the window edge).
  */
 import { type CellDisplay, computeScreenModel, decodeTti } from "@atlas/teletext";
 import { describe, expect, it } from "vitest";
@@ -138,7 +141,7 @@ describe("T-GLYPH-02: U, n, 0, o at 1920 × 1080", () => {
 
     it(`${label}: mount gives the expected screen size`, () => {
       const r = renderAt1080(film);
-      expect([r.cssW, r.cssH]).toEqual(film ? [1440, 1080] : [1333, 1000]);
+      expect([r.cssW, r.cssH]).toEqual(film ? [1400, 1050] : [1333, 1000]);
     });
 
     for (const code of TARGETS) {

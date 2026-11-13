@@ -110,11 +110,18 @@ the drawn area below the size set by `mount` (with `border-box` a 1000 px screen
 
 ## REQ-FILM: Film mode for recording (added 2026-11-13)
 
-### REQ-FILM-001
+### REQ-FILM-001 (revised 2026-11-13: the top of row 0 was cut at 1920 × 1080)
 WHEN the page URL query contains `film=1`
-THE SYSTEM SHALL size the 4:3 screen to the full window height (CSS height = window inner height,
-CSS width = round(height × 4/3)); IF that width exceeds the window width THEN the width SHALL be the
-window width and the height round(width × 3/4). The screen SHALL be centred with no border or padding.
+THE SYSTEM SHALL size the 4:3 screen from whole-pixel cells: every one of the 40 columns is n screen pixels
+wide and every one of the 25 rows (0–24, header to Fastext row) is m screen pixels tall, so CSS width = 40·n and
+CSS height = 25·m, both integers, and every row boundary falls on a whole screen pixel (REQ-GLYPH-002 mapping).
+m SHALL be the largest integer with 25·m ≤ window height − 2·FILM_MIN_INSET (FILM_MIN_INSET = 4 px), so row 0
+never touches the top edge and row 24 never touches the bottom edge; n = min(floor(5m/6), floor(width/40)) keeps
+the box 4:3, and m is reduced to floor(6n/5) when the width is the limit. The screen SHALL sit at the integer
+offset floor((window − size)/2) with no border or padding. Examples: 1920 × 1080 → 1400 × 1050 at (260, 15);
+1366 × 768 → 1000 × 750 at (183, 9).
+*(Before: CSS height = window height exactly, so row 0 sat on the window edge and any layout slack or a
+window that became shorter after load clipped it.)*
 
 ### REQ-FILM-002
 WHILE film mode is on
@@ -130,6 +137,18 @@ coloured keys R, G, Y, C.
 WHEN the query does not contain `film=1` (absent, `film=0`, any other value)
 THE SYSTEM SHALL behave exactly as before: integer scale per REQ-SCR-008, remote visible,
 default cursor.
+
+### REQ-FILM-005
+WHILE film mode is on
+THE SYSTEM SHALL place the screen with `position: fixed` at the integer offset of REQ-FILM-001 (no dependence on
+flex centring or on a parent's height) and SHALL recompute size and offset and repaint on every window `resize`.
+
+### REQ-FILM-006 (T-FILM-02)
+For the windows 1920 × 1080 and 1366 × 768 in film mode, after the nearest-neighbour CSS scaling
+(`image-rendering: pixelated`, modelled in the test): the screen box lies fully inside the window with at least
+FILM_MIN_INSET above and below; the first screen pixel row shows canvas row 0 and the last shows canvas row 24;
+each of the 25 rows owns exactly m screen pixel rows; and the canvas paints the backgrounds of row 0 and row 24
+over the full canvas height 0…499.
 
 ---
 
@@ -359,6 +378,10 @@ screenshot at 1536×735 (desktop) and 390×844 (mobile).
 See REQ-GLYPH-004 and REQ-GLYPH-005.
 
 ### REQ-TEST-007 (T-FILM-01)
-Unit test (jsdom): with `?film=1` the canvas CSS size fills the window height at 4:3, the remote
+Unit test (jsdom): with `?film=1` the canvas CSS size fills the window height at 4:3 (REQ-FILM-001 sizes), the remote
 container is hidden, the screen cursor is `none`, and keyboard digits and r/g/y/c still emit their
 events. Without the flag the remote is visible, the size follows REQ-SCR-008, and the cursor is unset.
+
+### REQ-TEST-008 (T-FILM-02)
+See REQ-FILM-006: first and last rows fully inside the screen box, and the box fully inside the window, in film mode
+at 1920 × 1080 and 1366 × 768; plus a jsdom check of REQ-FILM-005 (fixed position, re-layout on resize).

@@ -106,7 +106,7 @@ export function buildMcpServer(engine: Engine, contextFor: () => CallContext): M
     "request_decision",
     {
       description:
-        "Seal a decision action and lay it out on its 1xx page. Returns the page number and the short seal code; a contract failure comes back as isError with the fixing detail.",
+        "Seal a decision action and lay it out on its 1xx page. Returns the page number and the short seal code; a contract failure comes back as isError with the fixing detail. Calling it again for the same actionId with any changed field is a new version: if the previous version was signed, the page shows SEAL BROKEN with the old seal code until the new version is signed or skipped.",
       inputSchema: requestDecisionShape,
     },
     async (args) => {
@@ -119,7 +119,7 @@ export function buildMcpServer(engine: Engine, contextFor: () => CallContext): M
     "read_decision",
     {
       description:
-        "Read the current state of a decision: unknown, pending, decided (with key + time), expired, or broken. A broken or expired seal comes back as isError.",
+        "Read the current state of a decision: unknown, pending (with brokenSeal = the old seal code when a signed version was changed and the new one is not decided yet), decided (with key + time), expired, or broken. A broken or expired seal comes back as isError.",
       inputSchema: readDecisionShape,
     },
     async (args) => {

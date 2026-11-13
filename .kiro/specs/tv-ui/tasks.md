@@ -245,7 +245,7 @@ Deliverables:
 
 Deliverables:
 - `src/film.ts` — `isFilmMode(search)` (true only for `film=1`) and `filmScreenSize(vw, vh)` (4:3, full height,
-  width-limited fallback).
+  width-limited fallback). *Superseded by Task 19 for the sizing rule.*
 - `src/renderer/canvas-renderer.ts` — `mount(canvas, vw, vh, { film })`: film mode uses `filmScreenSize` for the CSS size.
 - `src/app.ts` — `new App(container, { film })`: in film mode the remote container is `hidden`, the screen
   wrapper and canvas get `cursor: none`, the wrapper gets class `tv-wrapper--film`; keyboard wiring unchanged.
@@ -254,6 +254,38 @@ Deliverables:
 - `src/style.css` — `.tv-wrapper--film` removes padding, gap and the canvas border.
 - `src/film.test.ts` — unit tests for `isFilmMode` / `filmScreenSize`.
 - `src/app.film.test.ts` — T-FILM-01, both with and without the flag.
+
+---
+
+## Task 19 — Film mode: whole-pixel rows, safe inset, fixed placement (REQ-FILM-001, 005)
+
+Defect from the 1920×1080 recording: the top of row 0 ("101 DECISIONS", the clock) touched or was cut by the
+window edge. Cause: the screen was exactly as tall as the window (1080 px, row 0 on the edge) and was placed by
+flex centring inside `#app`/`.tv-wrapper` with `max-height: 100%`; `mount` ran once, so a window that became
+shorter after load (fullscreen, toolbar, scrollbar) clipped equal slices off the top and bottom, and the box math
+alone could not prevent it.
+
+Deliverables:
+- `src/film.ts` — `FILM_MIN_INSET = 4`; `filmScreenSize(vw, vh)` returns `{ cssW, cssH, cellW, cellH, offsetX,
+  offsetY }` per REQ-FILM-001 (cssW = 40·cellW, cssH = 25·cellH, integer offsets); throws `RangeError` when the
+  window is too small for one pixel per cell (no silent fallback).
+- `src/app.ts` — in film mode the wrapper is `position: fixed` at the offsets with the size; a `resize` listener
+  re-mounts, re-sizes the FX canvas, re-places the wrapper and repaints; removed in `destroy()`.
+- `src/style.css` — `.tv-wrapper--film { position: fixed; max-width: none; max-height: none; }`.
+- Update the 1080 expectations (1400 × 1050) in `glyph-1080.test.ts`, `film.test.ts`, `app.film.test.ts`.
+
+---
+
+## Task 20 — Film mode row check (REQ-FILM-006, REQ-TEST-008)
+
+Deliverables:
+- `src/film-rows.test.ts` — T-FILM-02: at 1920 × 1080 and 1366 × 768, model the nearest-neighbour scale and check
+  the box is inside the window with ≥ `FILM_MIN_INSET` above and below, the first screen pixel row shows canvas
+  row 0, the last shows canvas row 24, each of the 25 rows owns exactly `cellH` screen pixel rows; and
+  `CanvasRenderer` paints the backgrounds of rows 0 and 24 over canvas y 0…499.
+- `src/app.film.test.ts` — fixed position and offsets at both windows, and re-layout after a `resize`.
+
+Not run: this session has no shell; the architect runs `pnpm --filter @atlas/tv test --run`.
 
 ---
 

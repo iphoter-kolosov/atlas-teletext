@@ -232,3 +232,56 @@ database and drive it with the real SDK client over streamable HTTP. It SHALL co
 readable with header `x-atlas-channel: X` and not with another key; an anonymous write to main is refused; with
 the Bearer token a main write works; showcase pages are readable by anyone; a press on a showcase decision is
 isolated per visitor; a changed amount kills the seal; a seal is used once.
+
+---
+
+## 9. A broken seal must be visible (added 2026-11-13, found recording the submission video)
+
+Defect: an agent re-called `request_decision` for a signed `actionId` with a changed amount. The page showed the
+new amount, a new seal code, no SIGNED, and the decision was pending again. Correct, but the viewer could not tell
+that a signed action had been changed under them. "Changed" means the new seal differs from the stored one, i.e.
+any bound field (actionId, kind, amount, currency, recipient, pageVersion, expiry) differs.
+
+### REQ-BRK-001 — Remember the previous seal
+WHEN `request_decision` is called for an `actionId` that already has a stored action, AND the new seal differs
+from the stored seal, AND the stored action was `decided`,
+THE SYSTEM SHALL record the previous short seal code (6 hex, as returned by `request_decision` / shown on the
+page) in the decision state as `brokenSeal`, reset the action to `pending`, and clear its one-time-use mark so
+the new version can be decided.
+
+### REQ-BRK-002 — Carry it until the new version is decided
+WHEN the stored action is `pending` and already has a `brokenSeal`, AND `request_decision` is called again with
+yet another changed version, THE SYSTEM SHALL keep the original `brokenSeal` (the last seal the human actually
+signed). A pending, never-signed version that is replaced records nothing new.
+
+### REQ-BRK-003 — `read_decision`
+WHILE a `brokenSeal` is recorded and the action is `pending`,
+`read_decision` SHALL return `{ state: "pending", brokenSeal: "<old code>" }`. Without one it returns
+`{ state: "pending" }` exactly as before. Other states are unchanged.
+
+### REQ-BRK-004 — The decision page shows it
+WHILE a `brokenSeal` is recorded, THE decision page SHALL carry on row 23 (the row under the seal row 22) the
+text `SEAL BROKEN - was <old code>`, in red, flashing: cell 0 = alpha red (0x01), cell 1 = flash (0x08),
+text from cell 2. Both are Set-After spacing attributes (teletext-spec.md), so the text from cell 2 on is red
+and flashing.
+
+### REQ-BRK-005 — Cleared by sign or skip
+WHEN the new version is decided with any colour key (sign or skip), THE SYSTEM SHALL clear `brokenSeal` and
+rewrite the stored page without the `SEAL BROKEN` row. Only a row that is the broken-seal row is cleared;
+any other content on row 23 is left alone.
+
+### REQ-BRK-006 — Identical re-request is not a change
+WHEN `request_decision` is called with fields identical to the stored action (same seal),
+THE SYSTEM SHALL NOT record a `brokenSeal`, SHALL leave a decided action decided, and SHALL leave any existing
+`brokenSeal` as it is (the page is re-stored with the row if one is recorded).
+
+### REQ-BRK-007 — Storage
+THE SYSTEM SHALL persist `brokenSeal` in the `actions` table (nullable). An existing database file without the
+column SHALL be migrated on open (`ALTER TABLE … ADD COLUMN`), never silently ignored.
+
+### REQ-TEST-007 (T-BRK)
+Contract tests SHALL cover: sign → change amount → `read_decision` gives `brokenSeal` equal to the old seal and
+the stored page row 23 contains `SEAL BROKEN - was <old>` with red + flash; the same for a changed recipient;
+an identical re-request gives no `brokenSeal` and keeps a decided action decided; a second change before
+signing keeps the original `brokenSeal`; signing or skipping the new version clears the state and the row;
+a changed version can be decided after the old one was signed (the used mark does not block it).

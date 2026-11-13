@@ -227,6 +227,24 @@ error or a 404 from the fixture server) (REQ-HTTP-003).
 
 ---
 
+## A broken seal must be visible (added 2026-11-13)
+
+## [x] T-BRK-01 — Record and show the previous seal (REQ-BRK-001…007, REQ-TEST-007)
+
+Write `test/broken-seal.contract.test.ts` first (cases in REQ-TEST-007), then:
+- `store.ts`: nullable `brokenSeal` column + migration for existing files; `StoredAction.brokenSeal`;
+  `clearSealUsed`; `recordDecision` clears `brokenSeal`.
+- `engine.ts`: `requestDecision` compares the new seal with the stored one, records / carries `brokenSeal`,
+  stamps row 23 (`stampBrokenSeal`), keeps an identical re-request idempotent; `readDecision` returns
+  `brokenSeal` on `pending`; `pressDecisionKey` removes the row from the stored page after a decision.
+- `tools.ts`: `read_decision` description mentions `brokenSeal`.
+
+Not run: this session has no shell; the architect runs `pnpm --filter @atlas/mcp test`.
+
+**Depends on:** T-TOOL-03, T-HTTP-02
+
+---
+
 ## Dependency summary
 
 ```
@@ -239,6 +257,7 @@ T-SETUP-01
         └── T-TOOL-01 (+ T-CH-01)
             └── T-TOOL-02 (+ seal + editor)
                 ├── T-TOOL-03
+                │   └── T-BRK-01 (+ T-HTTP-02)
                 └── T-HTTP-02 (+ seal)
                     └── T-TRANSPORT-01 (+ T-TOOL-03)
                         └── T-FULL-01

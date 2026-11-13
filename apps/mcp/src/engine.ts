@@ -19,10 +19,12 @@ import { type SealableAction, isBroken, seal, shortCode, verify } from "@atlas/s
 import {
   ABSENT_LINK,
   ALPHA_COLOUR_CODE,
+  ATTR,
   type FastextLink,
   PageBuilder,
   type TeletextPage,
   type TeletextRow,
+  decodeTti,
   encodeTti,
   formatPageAddress,
   makePageAddress,
@@ -56,6 +58,12 @@ export interface CallContext {
 /** Row on a decision page where the short seal code is stamped for display. */
 const SEAL_ROW = 22;
 
+/** Row under the seal row where "SEAL BROKEN - was <code>" is stamped (REQ-BRK-004). */
+const BROKEN_SEAL_ROW = SEAL_ROW + 1;
+
+/** Text every broken-seal row starts with (after the two attribute cells). */
+const BROKEN_SEAL_PREFIX = "SEAL BROKEN - was ";
+
 /**
  * Return a copy of `page` with "SEAL hhhhhh" stamped (yellow) on the seal row, so
  * the human can see the code the seal is bound to (product.md mechanic 2). Pure:
@@ -71,6 +79,58 @@ function stampSealCode(page: TeletextPage, sealCode: string): TeletextPage {
   const stampedRow: TeletextRow = { cells, isDoubleHeightShadow: false };
   const rows = page.rows.map((r, i) => (i === SEAL_ROW ? stampedRow : r));
   return { ...page, rows };
+}
+
+/**
+ * Return a copy of `page` with "SEAL BROKEN - was <previous code>" on the row under
+ * the seal row, red and flashing (REQ-BRK-004). Cell 0 = alpha red, cell 1 = flash
+ * (both Set-After spacing attributes, so the text from cell 2 on is red and
+ * flashing), text from cell 2. Pure.
+ */
+function stampBrokenSeal(page: TeletextPage, previousCode: string): TeletextPage {
+  const label = `${BROKEN_SEAL_PREFIX}${previousCode}`.slice(0, 38);
+  const cells: number[] = new Array(40).fill(0x20);
+  cells[0] = ALPHA_COLOUR_CODE.red;
+  cells[1] = ATTR.FLASH;
+  for (let i = 0; i < label.length; i++) {
+    cells[i + 2] = label.charCodeAt(i);
+  }
+  const row: TeletextRow = { cells, isDoubleHeightShadow: false };
+  const rows = page.rows.map((r, i) => (i === BROKEN_SEAL_ROW ? row : r));
+  return { ...page, rows };
+}
+
+/** True when `row` is exactly the broken-seal row written by `stampBrokenSeal`. */
+function isBrokenSealRow(row: TeletextRow): boolean {
+  if (row.cells[0] !== ALPHA_COLOUR_CODE.red || row.cells[1] !== ATTR.FLASH) return false;
+  const text = String.fromCharCode(...row.cells.slice(2, 2 + BROKEN_SEAL_PREFIX.length));
+  return text === BROKEN_SEAL_PREFIX;
+}
+
+/**
+ * Rewrite the stored decision page without its broken-seal row (REQ-BRK-005).
+ * Only a row that IS the broken-seal row is blanked; anything else on that row is
+ * left alone. A stored page that does not decode is an invariant violation (we
+ * wrote it), so it throws rather than being skipped silently.
+ */
+function clearBrokenSealRow(engine: Engine, channelId: string, num: string): void {
+  for (const sub of engine.store.getPageSubpages(channelId, num)) {
+    const decoded = decodeTti(sub.tti);
+    if (!decoded.ok) {
+      throw new Error(`stored page ${num} does not decode: ${decoded.error.reason}`);
+    }
+    const page = decoded.value[0];
+    if (!page) throw new Error(`stored page ${num} decoded to no page`);
+    const blank: TeletextRow = { cells: new Array(40).fill(0x20), isDoubleHeightShadow: false };
+    const rows = page.rows.map((r, i) => (i === BROKEN_SEAL_ROW && isBrokenSealRow(r) ? blank : r));
+    engine.store.putPage({
+      channelId,
+      num: sub.num,
+      subpage: sub.subpage,
+      tti: encodeTti({ ...page, rows }),
+      expiry: sub.expiry,
+    });
+  }
 }
 
 /**
@@ -196,6 +256,21 @@ export function requestDecision(
   const s = seal(action, channel.serverKey, channel.keyId);
   const code = shortCode(s);
 
+  // Was this action requested before? If the seal differs, the agent changed a
+  // bound field after the human may have signed it (REQ-BRK-001/002/006).
+  const prev = engine.store.getAction(channel.id, input.actionId);
+  const sameVersion = prev !== null && prev.mac === s.mac;
+  let brokenSeal: string | null = null;
+  if (prev !== null) {
+    if (sameVersion) {
+      brokenSeal = prev.brokenSeal ?? null; // identical re-request: nothing new broke
+    } else if (prev.state === "decided") {
+      brokenSeal = shortCode(sealOf(prev)); // a SIGNED version was changed under the viewer
+    } else {
+      brokenSeal = prev.brokenSeal ?? null; // keep the last signed seal until this one is decided
+    }
+  }
+
   // Lay the decision onto its 1xx page via the editor.
   const queued = orderQueue(mergeByDedupeKey([valid.value]));
   const pages = layoutMagazines(queued);
@@ -209,7 +284,9 @@ export function requestDecision(
   // seal stamp so the page reads "<num>  DECISIONS" on row 0 like the seed page.
   const withHeader = withDecisionHeader(laidOut);
   // Stamp the seal code so the decision page shows what the seal is bound to.
-  const decisionPage = stampSealCode(withHeader, code);
+  const sealed = stampSealCode(withHeader, code);
+  // A signed version was changed: say so, in red, flashing, under the seal code.
+  const decisionPage = brokenSeal !== null ? stampBrokenSeal(sealed, brokenSeal) : sealed;
   const num = formatPageAddress(decisionPage.address);
 
   const tti = encodeTti(decisionPage);
@@ -217,6 +294,17 @@ export function requestDecision(
   if (!limits.ok) return limits;
 
   storePage(engine, channel, num, decisionPage, ctx.now);
+
+  // Identical re-request: the stored action (decided or pending) stays exactly as
+  // it is. Resetting a signed action to pending here would also strand it, because
+  // its used mark would stay and the same seal could never be pressed again.
+  if (prev !== null && sameVersion) {
+    return ok({ num, sealCode: code });
+  }
+
+  // A NEW version replaces the old one: its seal has not been used, so the human
+  // can decide it. The old seal can no longer verify (its mac does not match).
+  if (prev !== null) engine.store.clearSealUsed(channel.id, input.actionId);
 
   engine.store.putAction({
     channelId: channel.id,
@@ -233,6 +321,7 @@ export function requestDecision(
     chosenKey: null,
     decidedAt: null,
     pageNum: num,
+    brokenSeal,
   });
 
   return ok({ num, sealCode: code });
@@ -244,7 +333,8 @@ export function requestDecision(
 
 export type DecisionState =
   | { state: "unknown" }
-  | { state: "pending" }
+  /** `brokenSeal`: short code of the signed version this pending one replaced. */
+  | { state: "pending"; brokenSeal?: string }
   | { state: "decided"; key: string; decidedAt: number }
   | { state: "expired" }
   | { state: "broken"; reason: string };
@@ -279,6 +369,7 @@ export function readDecision(engine: Engine, actionId: string, ctx: CallContext)
   const broken = isBroken(action, presented, serverKey, keyId, ctx.now);
   if (broken === "SEAL_EXPIRED") return { state: "expired" };
   if (broken !== null) return { state: "broken", reason: broken };
+  if (stored.brokenSeal) return { state: "pending", brokenSeal: stored.brokenSeal };
   return { state: "pending" };
 }
 
@@ -435,6 +526,11 @@ export function pressDecisionKey(
     return { status: 409, body: { state: "rejected", reason: "SEAL_ALREADY_USED" } };
   }
   engine.store.recordDecision(channel.id, actionId, key, ctx.now);
+  // The new version is answered (signed or skipped): the broken-seal notice goes
+  // too (REQ-BRK-005). recordDecision already cleared the stored brokenSeal.
+  if (stored.brokenSeal && stored.pageNum) {
+    clearBrokenSealRow(engine, channel.id, stored.pageNum);
+  }
   return { status: 200, body: { state: "decided", key } };
 }
 
