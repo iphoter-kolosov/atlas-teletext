@@ -8,6 +8,11 @@
  * Clock runs its own interval and paints directly to the canvas. Crucially,
  * repaint() repaints the clock AFTER the full page paint, otherwise the full
  * paint (fired by FLASH_TICK every 500 ms) wipes the clock out of row 0.
+ *
+ * Film mode (REQ-FILM-001…004, `?film=1`): the screen fills the window height at 4:3,
+ * the remote panel (with the language buttons) is hidden, the cursor is hidden over the
+ * screen. The keyboard handler is attached to the window exactly as in normal mode, so
+ * digits and the R/G/Y/C keys keep working.
  */
 import { computeScreenModel } from "@atlas/teletext";
 import { CanvasRenderer } from "./renderer/canvas-renderer.js";
@@ -21,30 +26,44 @@ import { createRemote } from "./remote/remote.js";
 import { createScreenMirror } from "./screen-mirror.js";
 import { TvStateBus, initialState } from "./state/tv-state.js";
 
+export interface AppOptions {
+  /** Film mode for recording (REQ-FILM-001…004). Default false. */
+  readonly film?: boolean;
+}
+
 export class App {
   private readonly _container: HTMLElement;
   private readonly _bus: TvStateBus;
   private readonly _renderer: CanvasRenderer;
   // Navigator is constructed for side effects (event wiring); store to prevent GC.
   private readonly _navigator: Navigator;
+  private readonly _film: boolean;
   private _stopClock: (() => void) | null = null;
   private _stopKeyboard: (() => void) | null = null;
+  private _flashTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, options: AppOptions = {}) {
     this._container = container;
+    this._film = options.film === true;
     this._bus = new TvStateBus(initialState());
     this._renderer = new CanvasRenderer();
     this._navigator = new Navigator(this._bus);
   }
 
+  /** The state bus (read-only handle; used by tests to observe events). */
+  get bus(): TvStateBus {
+    return this._bus;
+  }
+
   start(): void {
     const bus = this._bus;
     const state = bus.state;
+    const film = this._film;
 
     // ---- Layout structure ----
     const wrapper = document.createElement("div");
     wrapper.id = "tv-wrapper";
-    wrapper.className = "tv-wrapper";
+    wrapper.className = film ? "tv-wrapper tv-wrapper--film" : "tv-wrapper";
 
     const screenWrapper = document.createElement("div");
     screenWrapper.id = "screen-wrapper";
@@ -70,10 +89,19 @@ export class App {
     fxCanvas.style.pointerEvents = "none";
     screenWrapper.appendChild(fxCanvas);
 
-    // Remote
+    // Remote (created in both modes so Fastext state stays in sync; hidden in film mode)
     const remoteContainer = document.createElement("div");
     remoteContainer.id = "remote-container";
     const remote = createRemote(remoteContainer, bus, state.lang);
+
+    if (film) {
+      // REQ-FILM-002: no remote panel, no language buttons, no cursor over the screen.
+      remoteContainer.hidden = true;
+      remoteContainer.setAttribute("aria-hidden", "true");
+      screenWrapper.style.cursor = "none";
+      canvas.style.cursor = "none";
+      canvas.style.border = "none";
+    }
 
     wrapper.appendChild(screenWrapper);
     wrapper.appendChild(remoteContainer);
@@ -82,7 +110,7 @@ export class App {
     // ---- Mount renderer ----
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    this._renderer.mount(canvas, vw, vh);
+    this._renderer.mount(canvas, vw, vh, { film });
 
     // FX canvas must match main canvas CSS dimensions
     fxCanvas.width = canvas.width;
@@ -140,12 +168,12 @@ export class App {
     });
 
     // Flash timer (1 Hz — on/off each 500 ms)
-    setInterval(() => bus.emit({ type: "FLASH_TICK" }), 500);
+    this._flashTimer = setInterval(() => bus.emit({ type: "FLASH_TICK" }), 500);
 
     // ---- Clock ----
     this._stopClock = startClock(this._renderer, state);
 
-    // ---- Keyboard ----
+    // ---- Keyboard (same in both modes, REQ-FILM-003) ----
     this._stopKeyboard = attachKeyboard(window, bus);
 
     // ---- Load index page ----
@@ -158,5 +186,9 @@ export class App {
   destroy(): void {
     this._stopClock?.();
     this._stopKeyboard?.();
+    if (this._flashTimer !== null) {
+      clearInterval(this._flashTimer);
+      this._flashTimer = null;
+    }
   }
 }

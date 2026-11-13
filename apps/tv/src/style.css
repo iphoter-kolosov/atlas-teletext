@@ -8,6 +8,8 @@
  *    beside it. No visible scrollbars.
  *  - Mobile (≤ 480 px): single column. Screen above, remote below.
  *    The page scrolls as one column (overflow-y: auto on html/body).
+ *  - Film mode (?film=1, .tv-wrapper--film): screen only, centred, full window height,
+ *    no padding, no border, no cursor (REQ-FILM-001…002).
  *
  * The canvas native size is 480×500 px. CanvasRenderer.mount sets the CSS size
  * to ~667×500 (k=1, 4:3 CRT aspect) or larger at higher integer scales.
@@ -72,14 +74,37 @@ html, body {
 /* === Canvas === */
 #tv-screen {
   display: block;
+  /* REQ-GLYPH-006: the border must sit outside the size set by mount(); with the global
+     border-box a 1000 px screen was resampled to 996 px. */
+  box-sizing: content-box;
   image-rendering: pixelated;
   border: 2px solid #333;
 }
 
 #tv-fx {
   display: block;
+  box-sizing: content-box;
   image-rendering: pixelated;
   pointer-events: none;
+}
+
+/* === Film mode (REQ-FILM-001…002) === */
+.tv-wrapper--film {
+  padding: 0;
+  gap: 0;
+}
+
+.tv-wrapper--film #tv-screen {
+  border: none;
+  cursor: none;
+}
+
+.tv-wrapper--film .screen-wrapper {
+  cursor: none;
+}
+
+.tv-wrapper--film #remote-container {
+  display: none;
 }
 
 /* === Remote control === */
@@ -248,7 +273,10 @@ html, body {
 
   #tv-screen {
     /* On phone, canvas CSS size is already set by mount() to fit the viewport width.
-       Use max-width: 100% as a safety guard against horizontal overflow. */
+       Use max-width: 100% as a safety guard against horizontal overflow.
+       border-box here keeps the 2 px border inside that 100% (phone scales are
+       non-integer anyway, REQ-SCR-008). */
+    box-sizing: border-box;
     max-width: 100%;
     height: auto;
   }
@@ -264,6 +292,12 @@ html, body {
 
   .remote__fastext {
     grid-template-columns: repeat(4, 1fr);
+  }
+
+  /* Film mode keeps its full-window layout on narrow screens too. */
+  .tv-wrapper--film {
+    padding: 0;
+    gap: 0;
   }
 }
 

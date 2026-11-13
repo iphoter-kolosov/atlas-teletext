@@ -518,3 +518,104 @@ Changed:
 
 **After = 6** (was 1). Before = 60, Waited = 54, and 60 = 6 + 54. Both critical `sec-login` events reach the
 owner.
+
+## 2026-11-13 · spec `tv-ui` · glyph damage in the 1920×1080 recording + film mode
+
+The architect recorded the public TV at 1920×1080 for the submission video. On page 101 the double-height
+"Sign payment EUR 12000" read as "ELR 12000", "invoice" read as "irvoice", the zeros looked like diamonds, and
+normal-height text was affected too. Spec first (REQ-GLYPH-001…006, REQ-FILM-001…004, REQ-TEST-006/007,
+Tasks 16–18), then code and tests.
+
+### What caused the glyph damage
+- **The renderer ignored the 6 × 10 cell.** `font.ts`, Task 6 and the steering all say a teletext cell is
+  6 × 10 source pixels: 5 glyph columns plus an empty gap column on the right, 9 rows plus an empty row below.
+  `canvas-renderer.ts` instead divided the 12 × 20 cell by **5 × 9** (`CELL_W / 5 = 2.4`, `20 / 9 = 2.22`).
+  Column 4, the right-hand stroke, therefore ran to x = 12, the cell edge, with no gap. The next character's
+  column 0 started at the same x. The right stroke of U fused with the stem of R into one thick bar, so the eye
+  read "U R" as "L R". The right stroke of n fused with the left arm of v, so "nv" read as "rv". It is not a
+  missing stroke. It is a stroke that belongs to the wrong letter, which is why it showed only next to
+  certain neighbours. The 2.4 px pitch also made stroke widths alternate 2, 3, 2, 3, 2, and the CSS 4:3 stretch
+  (×2.77) magnified that into visibly uneven letters at 1920×1080.
+- **Not the cause:** there is no smoothing or diagonal fill anywhere in the renderer, and the glyph table rows for
+  U, n and o are correct. The SAA5050 / Bedstead **0 bitmap really is a diamond-shaped outline**
+  (`04 0A 11 11 11 0A 04`). The real chip's character rounding makes it look oval, and we draw unrounded pixels
+  on purpose (REQ-GLYPH-002 forbids diagonal fill, and the fidelity test would reject it). What changes now is
+  that adjacent zeros in "12000" no longer touch. A lone 0, as in "101", will still look like a narrow diamond.
+  If the architect wants SAA5050-style rounding, it is a separate, deliberate feature with its own test, not a fix.
+- **A second, smaller defect:** the global `box-sizing: border-box` plus the canvas's 2 px border shrank a
+  1000 px tall screen to 996 px, a vertical resample of ×1.992. `#tv-screen` is now `content-box` on desktop.
+- **Same root cause as the 2026-11-01 "v renders as w" report.** Back then the bitmaps were locked with tests, but
+  the cause was never found in code review. A v followed by a letter with a left stem picks up that stem and looks
+  like w.
+
+### The fix
+- New pure `renderer/glyph-raster.ts`: `glyphRects(rows, cellW, cellH, part)` maps the 6 × 10 source cell onto
+  whole pixels with the **pixel-centre rule**. At the native cell each source pixel is exactly 2 × 2 (2 × 4 at
+  double height). Normal and double-height glyphs both go through it, and the two ad-hoc loops are gone.
+- A correction to my own first draft: I first wrote the edges with `Math.round`. That disagrees with
+  centre sampling on exact .5 boundaries, which real sizes hit: a 29 px cell at boundary 3 is 14.5, and a 47 px row
+  at boundary 5 is 23.5. The edges are now `ceil(i·size/n − 0.5)` (round half down). The property test checks
+  "on iff the source pixel under the centre is on", so it would have caught this.
+
+### Why the earlier tests passed
+- `font.test.ts` only checks the **table** (A, v, w, £, the block). The table was right.
+- `canvas-renderer.test.ts` (T-RENDER-02) checks the **background colour** of one cell and counts that a revealed
+  cell has "more than one fillRect". `clock.test.ts` checks that yellow strokes exist in cols 32–39. The
+  property test T-RENDER-01 checks only bounds. **No test compared drawn pixels with the source bitmap, and none
+  looked at the gap column.** Every check was about whether something was drawn, never where.
+- The defect needs two letters side by side and a large scale before a human sees it. The smoke screenshots at
+  1536×735 are scale 1 and nobody inspected them pixel by pixel.
+
+### The tests that would have caught it
+- `glyph-raster.prop.test.ts` (T-GLYPH-01): every code 0x20–0x7F, normal and double height, at scales 1, 2 and 3,
+  and at 2.37 (each of the 28/29 × 47/48 cell sizes that scale produces). It asserts (a) every source on pixel
+  has an on output pixel, (b) no output pixel is on where its whole source area is off, and (c) exact
+  nearest-neighbour. Also a fast-check property over random bitmaps and cell sizes 6…80 × 10…120. The old
+  renderer fails (b) on every glyph with a right-hand stroke: its column 4 covered x = 10..11, which is the gap
+  column.
+- `glyph-1080.test.ts` (T-GLYPH-02): renders a page through `CanvasRenderer` into a pixel buffer, models the
+  browser's `pixelated` CSS upscale to the size `mount()` sets for 1920×1080 (1333×1000 normal, 1440×1080 film),
+  and checks U, n, 0 and o cell by cell, normal and double height, plus "UR" and "nv" not touching. The CSS step
+  is a **model** of nearest-neighbour, not a browser. A real-browser pixel check still belongs in Playwright.
+
+### Film mode
+- `?film=1` (only the exact value `1`): the 4:3 screen fills the window height (1440×1080 on 1920×1080), centred,
+  with no border, padding or gap. If the window is narrower than 4:3, width is the limit. The remote panel and its
+  language buttons are hidden (`hidden` attribute plus a CSS rule), and the cursor is `none` over the screen. The
+  keyboard handler is unchanged, so digits and R/G/Y/C work. Without the flag the app behaves as before.
+  Tests: `film.test.ts` and `app.film.test.ts` (T-FILM-01, both cases, in jsdom with `getContext` and `fetch` stubbed).
+- `App.destroy()` now also clears the 500 ms flash interval, which had leaked.
+
+### Not verified this session
+- I had no shell, so **none of the new or existing tests were run, and neither were `tsc` and `biome`**. The architect
+  should run `pnpm --filter @atlas/tv test --run` and `pnpm --filter @atlas/tv typecheck`, then rebuild `dist`.
+  The deployed bundle still contains the old renderer. A real 1920×1080 browser recording is the final check.
+- Web access was unavailable, so the claim that the SAA5050 zero is a diamond outline rests on the bundled table
+  and memory. It is not checked against the Bedstead source.
+
+### Tooling note
+- In-place `str_replace` / `fs_append` edits were denied again this session, so `canvas-renderer.ts`, `style.css`,
+  `app.ts`, `main.ts`, the tv-ui `requirements.md` / `tasks.md` and this journal were rewritten whole. The earlier
+  journal entries were reproduced verbatim from a read of the file. A `git diff` on this file should show only the
+  new entry; if it shows more, the old text came back altered.
+
+### Changed / new files (2026-11-13)
+
+New:
+- `apps/tv/src/renderer/glyph-raster.ts`
+- `apps/tv/src/renderer/glyph-raster.prop.test.ts`
+- `apps/tv/src/renderer/glyph-1080.test.ts`
+- `apps/tv/src/film.ts`, `apps/tv/src/film.test.ts`
+- `apps/tv/src/app.film.test.ts`
+
+Changed:
+- `.kiro/specs/tv-ui/requirements.md` (REQ-GLYPH-001…006, REQ-FILM-001…004, REQ-TEST-006/007)
+- `.kiro/specs/tv-ui/tasks.md` (Tasks 16–18)
+- `apps/tv/src/renderer/canvas-renderer.ts` (glyphs via `glyphRects`; `mount(..., { film })`)
+- `apps/tv/src/app.ts` (film option, hidden remote, no cursor, `bus` getter, flash timer cleared on destroy)
+- `apps/tv/src/main.ts` (reads `?film=1`)
+- `apps/tv/src/style.css` (`content-box` canvas; film-mode rules)
+- `docs/kiro-journal.md` (this entry)
+
+### Architect fix after Task 18 (13.11.2026)
+One test of 141 failed: `edge(0, …)` returned -0 because `Math.ceil(-0.5)` is -0 in JavaScript, and `toBe(0)` uses Object.is. One-line fix in `glyph-raster.ts` (`+ 0`). Kiro's property tests found nothing wrong in the geometry itself; the failure was the sign of zero. After the fix: 141/141, typecheck clean, live bundle index-C9reyPZ1.js, re-recorded at 1920x1080 in film mode: "EUR" and "invoice" read correctly.

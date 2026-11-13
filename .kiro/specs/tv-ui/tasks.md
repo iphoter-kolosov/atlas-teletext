@@ -213,6 +213,50 @@ Deliverables:
 
 ---
 
+## Task 16 — Glyph rasteriser on the 6 × 10 source cell (REQ-GLYPH-001…003, 006)
+
+Defect from the 1920×1080 recording: "EUR" read as "ELR", "invoice" as "irvoice". The renderer spread the 5 glyph
+columns over the whole 12 px cell (2.4 px each) and the 9 rows over 20 px, dropping the gap column and gap row.
+Column 4 of one letter touched column 0 of the next, so a right stroke fused with the following letter's stem.
+
+Deliverables:
+- `src/renderer/glyph-raster.ts` — pure `glyphRects(rows, cellW, cellH, part)` returning whole-pixel rectangles
+  over the 6 × 10 source cell with rounded edges; `part` = `"whole" | "top" | "bottom"`. Rejects non-integer or
+  too-small cells with a `RangeError` (no silent fallback).
+- `src/renderer/canvas-renderer.ts` — normal and double-height glyphs both go through `glyphRects`; the two
+  old ad-hoc loops are removed.
+- `src/style.css` — `#tv-screen { box-sizing: content-box }` (REQ-GLYPH-006).
+
+---
+
+## Task 17 — Glyph fidelity tests (REQ-GLYPH-004, REQ-GLYPH-005)
+
+Deliverables:
+- `src/renderer/glyph-raster.prop.test.ts` — T-GLYPH-01: every code 0x20–0x7F × parts × scales {1, 2, 3, 2.37};
+  2.37 is tested at every whole-pixel cell width/height it produces across the 40 × 25 grid; plus a fast-check
+  property over arbitrary bitmaps and arbitrary cell sizes 6…80 × 10…120.
+- `src/renderer/glyph-1080.test.ts` — T-GLYPH-02: render a page through `CanvasRenderer` into a pixel buffer,
+  model the browser's nearest-neighbour CSS scale to the size `mount` sets for 1920 × 1080 (normal and film mode),
+  and check U, n, 0, o (normal and double height) cell by cell against their source bitmaps.
+
+---
+
+## Task 18 — Film mode (REQ-FILM-001…004, REQ-TEST-007)
+
+Deliverables:
+- `src/film.ts` — `isFilmMode(search)` (true only for `film=1`) and `filmScreenSize(vw, vh)` (4:3, full height,
+  width-limited fallback).
+- `src/renderer/canvas-renderer.ts` — `mount(canvas, vw, vh, { film })`: film mode uses `filmScreenSize` for the CSS size.
+- `src/app.ts` — `new App(container, { film })`: in film mode the remote container is `hidden`, the screen
+  wrapper and canvas get `cursor: none`, the wrapper gets class `tv-wrapper--film`; keyboard wiring unchanged.
+  Read-only `bus` getter for tests.
+- `src/main.ts` — passes `isFilmMode(location.search)`.
+- `src/style.css` — `.tv-wrapper--film` removes padding, gap and the canvas border.
+- `src/film.test.ts` — unit tests for `isFilmMode` / `filmScreenSize`.
+- `src/app.film.test.ts` — T-FILM-01, both with and without the flag.
+
+---
+
 ## Done criteria for the whole spec
 
 - All vitest tests pass: `pnpm --filter @atlas/tv test --run`.

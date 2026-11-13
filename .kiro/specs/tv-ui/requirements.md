@@ -68,6 +68,71 @@ a failed bounds check IS a test failure (correctness property T-RENDER-01).
 
 ---
 
+## REQ-GLYPH: Glyph fidelity at any size (added 2026-11-13, film recording defect)
+
+### REQ-GLYPH-001
+THE SYSTEM SHALL draw every G0 glyph inside the 6 × 10 source cell defined in `font.ts`
+(5 glyph columns + 1 empty gap column on the right, 9 glyph rows + 1 empty row below).
+The gap column and the gap row SHALL never be drawn in the foreground colour, so the strokes
+of neighbouring characters never touch.
+
+### REQ-GLYPH-002
+WHEN the source cell is mapped onto a destination box of W × H whole pixels (W ≥ 6, H ≥ 10)
+THE SYSTEM SHALL use the pixel-centre rule: destination pixel p shows the source pixel under its
+centre, `floor((p + 0.5)·6/W)` (rows: `floor((p + 0.5)·10/H)`). Equivalently source column c covers
+`[ceil(c·W/6 − 0.5), ceil((c+1)·W/6 − 0.5))` — round half down, so exact .5 boundaries agree with
+the centre rule (`Math.round` does not). Every destination pixel belongs to exactly one source
+pixel and every source pixel owns at least one destination pixel. No smoothing, anti-aliasing or
+diagonal fill SHALL be applied to G0 glyphs.
+
+### REQ-GLYPH-003
+At the native 12 × 20 cell each source pixel SHALL be exactly 2 × 2 canvas pixels
+(2 × 4 for double height); no rounding occurs.
+
+### REQ-GLYPH-004 (T-GLYPH-01)
+Property: for every printable G0 code 0x20–0x7F, every part (normal, double-top, double-bottom)
+and every scale factor in {1, 2, 3, 2.37} (a non-integer scale is tested at each whole-pixel cell
+size it produces across the 40 × 25 grid):
+(a) each source "on" pixel maps to at least one "on" output pixel;
+(b) no output pixel is "on" where its whole source area is "off".
+
+### REQ-GLYPH-005 (T-GLYPH-02)
+Fixed check: on a page rendered for a 1920 × 1080 window (normal and film mode), after the
+browser's nearest-neighbour CSS scaling (`image-rendering: pixelated`, modelled in the test),
+the characters U, n, 0 and o, at normal and double height, SHALL match their source bitmaps
+pixel for pixel, including the empty gap column and gap row.
+
+### REQ-GLYPH-006
+THE canvas element SHALL use `box-sizing: content-box` on desktop, so a CSS border never shrinks
+the drawn area below the size set by `mount` (with `border-box` a 1000 px screen is resampled to 996 px).
+
+---
+
+## REQ-FILM: Film mode for recording (added 2026-11-13)
+
+### REQ-FILM-001
+WHEN the page URL query contains `film=1`
+THE SYSTEM SHALL size the 4:3 screen to the full window height (CSS height = window inner height,
+CSS width = round(height × 4/3)); IF that width exceeds the window width THEN the width SHALL be the
+window width and the height round(width × 3/4). The screen SHALL be centred with no border or padding.
+
+### REQ-FILM-002
+WHILE film mode is on
+THE SYSTEM SHALL hide the on-screen remote panel (including the language buttons) and SHALL hide
+the mouse cursor over the screen.
+
+### REQ-FILM-003
+WHILE film mode is on
+the keyboard bindings of REQ-REMOTE-002 SHALL keep working, in particular digits 0–9 and the
+coloured keys R, G, Y, C.
+
+### REQ-FILM-004
+WHEN the query does not contain `film=1` (absent, `film=0`, any other value)
+THE SYSTEM SHALL behave exactly as before: integer scale per REQ-SCR-008, remote visible,
+default cursor.
+
+---
+
 ## REQ-HDR: Header row (row 0)
 
 ### REQ-HDR-001
@@ -289,3 +354,11 @@ always in `fastextLinks[0..3]`; absent links produce no navigation.
 ### REQ-TEST-005 (T-SMOKE-01)
 Playwright smoke test: load the TV, navigate to page 101, press the red key;
 screenshot at 1536×735 (desktop) and 390×844 (mobile).
+
+### REQ-TEST-006 (T-GLYPH-01, T-GLYPH-02)
+See REQ-GLYPH-004 and REQ-GLYPH-005.
+
+### REQ-TEST-007 (T-FILM-01)
+Unit test (jsdom): with `?film=1` the canvas CSS size fills the window height at 4:3, the remote
+container is hidden, the screen cursor is `none`, and keyboard digits and r/g/y/c still emit their
+events. Without the flag the remote is visible, the size follows REQ-SCR-008, and the cursor is unset.

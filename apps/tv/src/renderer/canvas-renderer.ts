@@ -11,6 +11,13 @@
  *   CSS_W = round(CANVAS_H * scale * 4/3)   ≈ 667 at k=1
  *   CSS_H = CANVAS_H * scale                = 500 at k=1
  * The canvas pixels are horizontally stretched to match the CRT look.
+ * Film mode (REQ-FILM-001): CSS size = 4:3 box filling the window height (film.ts).
+ *
+ * Glyph geometry (REQ-GLYPH-001…003): the 12 × 20 cell is the 6 × 10 source cell at exactly 2×,
+ *   so each source pixel is a 2 × 2 block (2 × 4 at double height) and the 6th column and the
+ *   10th row stay empty. See glyph-raster.ts. The earlier code divided the cell by 5 × 9
+ *   (2.4 × 2.22 px per source pixel, no gap column), so a letter's right stroke touched the next
+ *   letter's left stroke ("EUR" read as "ELR", "invoice" as "irvoice").
  *
  * Double height:
  *   double-top → draw upper half of the glyph scaled ×2 vertically.
@@ -22,8 +29,10 @@
  */
 
 import type { CellDisplay } from "@atlas/teletext";
+import { filmScreenSize } from "../film.js";
 import { COLOUR_MAP } from "./colours.js";
 import { getGlyph, hasGlyph } from "./font.js";
+import { type GlyphPart, glyphRects } from "./glyph-raster.js";
 import { paintMosaic } from "./mosaic.js";
 
 // Native cell dimensions
@@ -32,9 +41,10 @@ export const CELL_H = 20;
 export const CANVAS_W = CELL_W * 40; // 480
 export const CANVAS_H = CELL_H * 25; // 500
 
-/** Glyph pixel grid: 5 wide × 9 tall. Bit 4 (0x10) = leftmost pixel per row. */
-const GLYPH_PX_W = 5;
-const GLYPH_PX_H = 9;
+export interface MountOptions {
+  /** Film mode (REQ-FILM-001): fill the window height at 4:3 instead of the integer scale. */
+  readonly film?: boolean;
+}
 
 export class CanvasRenderer {
   private _canvas: HTMLCanvasElement | null = null;
@@ -56,18 +66,33 @@ export class CanvasRenderer {
    *   CSS_W = round(CSS_H * 4/3)          (≈ 667 at k=1)
    * This horizontally stretches the canvas to match a real CRT teletext display
    * (REQ-SCR-008 / design.md "4:3 pixel aspect like a CRT").
+   * In film mode the CSS size comes from filmScreenSize and `scale` = CSS_H / CANVAS_H.
    */
-  mount(canvas: HTMLCanvasElement, viewportW: number, viewportH: number): void {
+  mount(
+    canvas: HTMLCanvasElement,
+    viewportW: number,
+    viewportH: number,
+    options: MountOptions = {}
+  ): void {
     this._canvas = canvas;
     this._ctx = canvas.getContext("2d");
-    this._scale = this.computeScale(viewportW, viewportH);
 
     canvas.width = CANVAS_W;
     canvas.height = CANVAS_H;
 
-    // CSS display: 4:3 based on height.
-    const cssH = CANVAS_H * this._scale;
-    const cssW = Math.round(cssH * (4 / 3));
+    let cssW: number;
+    let cssH: number;
+    if (options.film === true) {
+      const size = filmScreenSize(viewportW, viewportH);
+      cssW = size.cssW;
+      cssH = size.cssH;
+      this._scale = cssH / CANVAS_H;
+    } else {
+      this._scale = this.computeScale(viewportW, viewportH);
+      // CSS display: 4:3 based on height.
+      cssH = CANVAS_H * this._scale;
+      cssW = Math.round(cssH * (4 / 3));
+    }
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
     canvas.style.imageRendering = "pixelated";
@@ -160,7 +185,10 @@ export class CanvasRenderer {
     if (hidden) return;
 
     if (cell.height === "double-top" || cell.height === "double-bottom") {
-      this._drawDoubleHeightGlyph(ctx, x, y, fgHex, cell);
+      if (cell.glyph >= 0x20 && hasGlyph(cell.glyph)) {
+        const part: GlyphPart = cell.height === "double-top" ? "top" : "bottom";
+        this._drawGlyph(ctx, x, y, cell.glyph, fgHex, part);
+      }
     } else if (cell.isMosaic) {
       paintMosaic(
         ctx,
@@ -174,90 +202,25 @@ export class CanvasRenderer {
         cell.mosaicMode === "separated"
       );
     } else if (cell.glyph >= 0x20 && hasGlyph(cell.glyph)) {
-      this._drawGlyph(ctx, x, y, CELL_H, cell.glyph, fgHex);
+      this._drawGlyph(ctx, x, y, cell.glyph, fgHex, "whole");
     }
   }
 
   /**
-   * Draw a double-height glyph half.
-   * The full glyph is scaled to 40 px tall; this cell shows either the top or bottom 20 px.
-   */
-  private _drawDoubleHeightGlyph(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    fg: string,
-    cell: CellDisplay
-  ): void {
-    if (cell.glyph < 0x20 || !hasGlyph(cell.glyph)) return;
-
-    const glyph = getGlyph(cell.glyph);
-    const isTop = cell.height === "double-top";
-
-    // At double height the glyph fills 2 × CELL_H = 40 px vertically.
-    // double-top occupies the visual row; double-bottom is the row below (y = top + CELL_H).
-    // yAnchor: where the full 40 px glyph starts relative to the current canvas y.
-    const yAnchor = isTop ? y : y - CELL_H;
-
-    const pixelW = CELL_W / GLYPH_PX_W; // horizontal pixel size
-    const doublePixelH = (2 * CELL_H) / GLYPH_PX_H; // vertical pixel size at double scale
-
-    ctx.fillStyle = fg;
-
-    const cellTop = y;
-    const cellBot = y + CELL_H;
-
-    for (let row = 0; row < GLYPH_PX_H; row++) {
-      const bitmask = glyph[row] ?? 0;
-      if (!bitmask) continue;
-
-      const gy = yAnchor + Math.round(row * doublePixelH);
-      const gh = Math.round((row + 1) * doublePixelH) - Math.round(row * doublePixelH);
-
-      const drawTop = Math.max(gy, cellTop);
-      const drawBot = Math.min(gy + gh, cellBot);
-      if (drawBot <= drawTop) continue;
-
-      for (let bit = 0; bit < GLYPH_PX_W; bit++) {
-        if (!(bitmask & (1 << (GLYPH_PX_W - 1 - bit)))) continue;
-        const gx = x + Math.round(bit * pixelW);
-        const gw = Math.round((bit + 1) * pixelW) - Math.round(bit * pixelW);
-        ctx.fillRect(gx, drawTop, gw, drawBot - drawTop);
-      }
-    }
-  }
-
-  /**
-   * Draw a normal-height G0 glyph.
+   * Draw a G0 glyph: normal height, or the top / bottom half of a double-height glyph.
+   * All geometry comes from glyphRects (whole-pixel rectangles on the 6 × 10 source cell).
    */
   private _drawGlyph(
     ctx: CanvasRenderingContext2D,
     x: number,
     y: number,
-    cellH: number,
     code: number,
-    fg: string
+    fg: string,
+    part: GlyphPart
   ): void {
-    const glyph = getGlyph(code);
     ctx.fillStyle = fg;
-
-    for (let row = 0; row < GLYPH_PX_H; row++) {
-      const bitmask = glyph[row] ?? 0;
-      if (!bitmask) continue;
-
-      const gy = y + Math.round((row * cellH) / GLYPH_PX_H);
-      const gh =
-        Math.round(((row + 1) * cellH) / GLYPH_PX_H) -
-        Math.round((row * cellH) / GLYPH_PX_H);
-
-      for (let bit = 0; bit < GLYPH_PX_W; bit++) {
-        if (!(bitmask & (1 << (GLYPH_PX_W - 1 - bit)))) continue;
-        const gx = x + Math.round((bit * CELL_W) / GLYPH_PX_W);
-        const gw =
-          Math.round(((bit + 1) * CELL_W) / GLYPH_PX_W) -
-          Math.round((bit * CELL_W) / GLYPH_PX_W);
-        ctx.fillRect(gx, gy, gw, gh);
-      }
+    for (const rect of glyphRects(getGlyph(code), CELL_W, CELL_H, part)) {
+      ctx.fillRect(x + rect.x, y + rect.y, rect.w, rect.h);
     }
   }
 }
