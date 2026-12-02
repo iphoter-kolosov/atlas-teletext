@@ -161,8 +161,22 @@ export function buildPage400(view: LiveView): TeletextPage {
   }
 
   if (view.onAir) {
-    line(b, 22, "cyan", `${TEXT.meter} ${view.interruptionsToday}/${view.budget}`);
-    meterRow(b, 23, view.interruptionsToday, view.budget);
+    // Over budget only critical events get through (budget rule), so the count is capped at the budget
+    // and the extra ones get their own red label: "8/6" read as a broken limit (owner, 02.12.2026).
+    const within = Math.min(view.interruptionsToday, view.budget);
+    const extra = view.interruptionsToday - within;
+    b.row(22);
+    must(b.alphaColour("cyan"));
+    must(b.text(`${TEXT.meter} ${within}/${view.budget}`));
+    if (extra > 0) {
+      must(b.alphaColour("red"));
+      must(b.text(`+${extra} ${TEXT.critical}`));
+    }
+    meterRow(b, 23, within, view.budget);
+    if (extra > 0) {
+      must(b.alphaColour("red"));
+      must(b.text(TEXT.criticalWhy));
+    }
   }
 
   fastext(b);

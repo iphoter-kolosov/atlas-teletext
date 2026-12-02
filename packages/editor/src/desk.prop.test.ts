@@ -9,7 +9,8 @@ describe("E1 no event lost", () => {
   it("every accepted id appears exactly once across pages (sourceIds) / interrupts / heldBack", () => {
     fc.assert(
       fc.property(
-        fc.array(eventArb, { maxLength: 15 }),
+        // Ids are unique per batch (the host feed guarantees it); a plain array sometimes drew a repeated id and failed at random.
+        fc.uniqueArray(eventArb, { maxLength: 15, selector: (e) => e.id }),
         policyArb,
         fc.integer({ min: 0, max: 4_000_000_000_000 }),
         (events, policy, now) => {

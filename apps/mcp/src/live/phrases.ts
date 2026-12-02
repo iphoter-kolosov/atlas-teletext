@@ -71,6 +71,8 @@ export const TEXT = {
   waitingLabel: "WAITING:",
   overdueLabel: "OVERDUE:",
   meter: "INTERRUPTIONS TODAY",
+  critical: "CRITICAL",
+  criticalWhy: "CRITICAL GETS THROUGH",
   fastext: { red: "WAITING", green: "NUMBERS", yellow: "PRIVACY", cyan: "DAY" },
   waitingTitle: "DECISIONS WAITING:",
   due: "DUE",

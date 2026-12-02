@@ -125,6 +125,23 @@ describe("page 400", () => {
     expect(rowText(p, 22)).toContain(`${v.interruptionsToday}/6`);
   });
 
+  it("over budget: the meter stops at the budget and extra critical events get their own label", () => {
+    const v = { ...view(BUSY), interruptionsToday: 8, budget: 6 };
+    const p = buildPage400(v);
+    expect(rowText(p, 22)).toContain("INTERRUPTIONS TODAY 6/6");
+    expect(rowText(p, 22)).toContain("+2 CRITICAL");
+    expect(rowText(p, 22)).not.toContain("8/6");
+    expect(rowText(p, 23)).toContain("CRITICAL GETS THROUGH");
+  });
+
+  it("within budget: no critical label", () => {
+    const v = { ...view(BUSY), interruptionsToday: 2, budget: 6 };
+    const p = buildPage400(v);
+    expect(rowText(p, 22)).toContain("INTERRUPTIONS TODAY 2/6");
+    expect(rowText(p, 22)).not.toContain("CRITICAL");
+    expect(rowText(p, 23)).not.toContain("CRITICAL");
+  });
+
   it("the side text next to the portrait keeps its digits and '!' as text", () => {
     // Regression: an alpha colour after the portrait's mosaics did not leave mosaic mode.
     const model = computeScreenModel(buildPage400(view(BUSY)));
