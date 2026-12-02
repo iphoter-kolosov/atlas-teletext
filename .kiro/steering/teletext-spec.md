@@ -24,9 +24,9 @@ Rule: every fact used in code is listed here with its section. Marked **VERIFY**
   facts only, no code copied — zvbi is GPL). Per cell: (1) apply Set-At codes, (2) decide the glyph, (3) apply Set-After codes.
   - Set-At: 0x09 steady, 0x0C normal size, 0x18 conceal, 0x19 contiguous, 0x1A separated, 0x1C black background,
     0x1D new background (background := current foreground), 0x1E hold mosaics.
-  - Set-After: 0x01–0x07 alpha colour (also clears conceal, leaves mosaic mode), 0x08 flash, 0x0A end box, 0x0B start box,
+  - Set-After: 0x01–0x07 alpha colour (also clears conceal, switches to alphanumeric mode (exits mosaic mode); the hold-mosaics state is kept; ETSI EN 300 706 §12.2), 0x08 flash, 0x0A end box, 0x0B start box,
     0x0D double height, 0x11–0x17 mosaic colour (clears conceal, enters mosaic mode), 0x1B ESC (toggle G0 set), 0x1F release mosaics.
-  - Glyph of an attribute cell: space, or — if hold is on **and** mosaic mode is on — the last held mosaic character.
+  - Glyph of an attribute cell: space, or — if hold is on **and** mosaic mode is on — the last held mosaic character. Because alpha colour is Set-After, the alpha colour cell itself is still drawn in mosaic mode (it shows the held mosaic); the cells after it are G0 text.
   - In mosaic mode a code with bit 0x20 set (0x20–0x3F, 0x60–0x7F) is a mosaic and becomes the held mosaic; 0x40–0x5F show G0 capitals ("blast-through").
   - Boxes need the code **twice in a row** (start box = 0x0B 0x0B, end box = 0x0A 0x0A); a single code does nothing.
   - Double height is ignored on row 0 and on rows ≥ 23. When a row has double height, the next row is not displayed:

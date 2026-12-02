@@ -44,4 +44,7 @@ export {
   build199Page,
 } from "./engine.js";
 export { createApiHandler } from "./http.js";
+export type { LiveSource } from "./http.js";
 export { buildMcpServer } from "./tools.js";
+export { LiveFeed, parseLiveLine } from "./live/index.js";
+export type { LiveEvent, LiveStatus } from "./live/index.js";

@@ -34,6 +34,11 @@ export interface Config {
   readonly maxMcpSessions: number;
   /** Idle timeout for an MCP session before it is reaped (ms). */
   readonly mcpSessionIdleMs: number;
+  /**
+   * Path of the anonymised live-events JSONL file (env `LIVE_EVENTS_FILE`), or
+   * undefined when Atlas Live is off air (live-show REQ-LIVE-029).
+   */
+  readonly liveEventsFile?: string;
 }
 
 /**
@@ -51,8 +56,7 @@ export class MissingSecretError extends Error {
   readonly missing: readonly string[];
   constructor(missing: readonly string[]) {
     super(
-      `refusing to start in production: missing required secret(s) ${missing.join(", ")}. ` +
-        "Set ATLAS_MAIN_TOKEN, ATLAS_MAIN_KEY and ATLAS_DEMO_KEY in the environment.",
+      `refusing to start in production: missing required secret(s) ${missing.join(", ")}. Set ATLAS_MAIN_TOKEN, ATLAS_MAIN_KEY and ATLAS_DEMO_KEY in the environment.`
     );
     this.missing = missing;
     this.name = "MissingSecretError";
@@ -64,22 +68,23 @@ const DEV_MAIN_SEED = "atlas-main-key-dev";
 const DEV_DEMO_SEED = "atlas-demo-key-dev";
 
 export function defaultConfig(env: NodeJS.ProcessEnv = {}): Config {
-  const isProd = env["NODE_ENV"] === "production";
+  const isProd = env.NODE_ENV === "production";
 
   if (isProd) {
     const missing: string[] = [];
-    if (!env["ATLAS_MAIN_TOKEN"]) missing.push("ATLAS_MAIN_TOKEN");
-    if (!env["ATLAS_MAIN_KEY"]) missing.push("ATLAS_MAIN_KEY");
-    if (!env["ATLAS_DEMO_KEY"]) missing.push("ATLAS_DEMO_KEY");
+    if (!env.ATLAS_MAIN_TOKEN) missing.push("ATLAS_MAIN_TOKEN");
+    if (!env.ATLAS_MAIN_KEY) missing.push("ATLAS_MAIN_KEY");
+    if (!env.ATLAS_DEMO_KEY) missing.push("ATLAS_DEMO_KEY");
     if (missing.length > 0) {
       throw new MissingSecretError(missing);
     }
   }
 
   // Dev defaults apply only outside production (tests and local runs).
-  const mainToken = env["ATLAS_MAIN_TOKEN"] ?? DEV_MAIN_TOKEN;
-  const mainSeed = env["ATLAS_MAIN_KEY"] ?? DEV_MAIN_SEED;
-  const demoSeed = env["ATLAS_DEMO_KEY"] ?? DEV_DEMO_SEED;
+  const mainToken = env.ATLAS_MAIN_TOKEN ?? DEV_MAIN_TOKEN;
+  const mainSeed = env.ATLAS_MAIN_KEY ?? DEV_MAIN_SEED;
+  const demoSeed = env.ATLAS_DEMO_KEY ?? DEV_DEMO_SEED;
+  const liveFile = env.LIVE_EVENTS_FILE;
 
   return {
     mainChannelToken: mainToken,
@@ -95,5 +100,6 @@ export function defaultConfig(env: NodeJS.ProcessEnv = {}): Config {
     anonPageTtlMs: 15 * 60_000,
     maxMcpSessions: 64,
     mcpSessionIdleMs: 10 * 60_000,
+    ...(liveFile !== undefined && liveFile.length > 0 ? { liveEventsFile: liveFile } : {}),
   };
 }

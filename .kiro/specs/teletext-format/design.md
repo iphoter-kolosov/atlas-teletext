@@ -334,7 +334,7 @@ Per cell the processing order is:
    - Otherwise: glyph = 0x20 (space)
 
 3. **Apply Set-After codes** (take effect from the next cell onward):
-   0x01–0x07 alpha colour (clears conceal, leaves mosaic mode),
+   0x01–0x07 alpha colour (clears conceal, switches to alphanumeric mode (exits mosaic mode)),
    0x08 flash, 0x0A end box, 0x0B start box, 0x0D double height,
    0x11–0x17 mosaic colour (clears conceal, enters mosaic mode),
    0x1B ESC, 0x1F release mosaics.

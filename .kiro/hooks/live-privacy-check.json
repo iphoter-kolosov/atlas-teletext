@@ -1,0 +1,14 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Atlas Live privacy tests on change",
+      "trigger": "PostFileSave",
+      "matcher": "apps/mcp/src/live/",
+      "action": {
+        "type": "agent",
+        "prompt": "A file under apps/mcp/src/live/ was saved. Run the Atlas Live privacy property tests: `pnpm --filter @atlas/mcp exec vitest run src/live/contract.prop.test.ts src/live/privacy.prop.test.ts src/live/privacy.test.ts` (if you have no shell, ask the architect to run it). Check that: parseLiveLine rejects every line with an extra key; no page contains text that is not in the phrases.ts vocabulary; the REJECTED LINES counter on page 403 equals the rejected counter. Report any failure with the reason code. Do not edit the tests to make them pass."
+      }
+    }
+  ]
+}

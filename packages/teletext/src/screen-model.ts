@@ -3,6 +3,7 @@
  *
  * Source: .kiro/steering/teletext-spec.md — Set-At/Set-After table VERIFIED 31.10.2026
  * against the zvbi Level 1 renderer (src/teletext.c); facts only, no code copied (zvbi GPL).
+ * Alpha colour = alphanumeric mode: ETSI EN 300 706 §12.2.
  *
  * Per cell the processing order is:
  *   1. Apply Set-At codes (take effect on THIS cell).
@@ -13,7 +14,8 @@
  *                  0x1A separated, 0x1C black background, 0x1D new background,
  *                  0x1E hold mosaics.
  *
- * Set-After codes: 0x01–0x07 alpha colour (clears conceal, leaves mosaic mode),
+ * Set-After codes: 0x01–0x07 alpha colour (clears conceal, switches to alphanumeric
+ *                  mode, i.e. exits mosaic mode; hold state is kept),
  *                  0x08 flash, 0x0A end box, 0x0B start box, 0x0D double height,
  *                  0x11–0x17 mosaic colour (clears conceal, enters mosaic mode),
  *                  0x1B ESC (toggle G0 set), 0x1F release mosaics.
@@ -48,14 +50,11 @@
  *   - A mosaic code becomes the lastMosaicGlyph (held glyph).
  *   - When holdMosaics is ON and the cell is a spacing attribute (0x00–0x1F),
  *     the cell displays the lastMosaicGlyph instead of a space (if isMosaic is true).
+ *   - An alpha colour attribute cell is still drawn in mosaic mode (Set-After), so it
+ *     shows the held glyph; the cells after it are alphanumeric.
  */
 
-import {
-  ALPHA_CODE_TO_COLOUR,
-  ATTR,
-  type Colour,
-  MOSAIC_CODE_TO_COLOUR,
-} from "./attributes.js";
+import { ALPHA_CODE_TO_COLOUR, ATTR, type Colour, MOSAIC_CODE_TO_COLOUR } from "./attributes.js";
 import type { TeletextPage } from "./page.js";
 
 // ---------------------------------------------------------------------------
@@ -183,7 +182,10 @@ function applySetAfter(code: number, state: RowState): void {
   if (alphaColour !== undefined) {
     state.fg = alphaColour;
     state.conceal = false;
-    // Does NOT exit mosaic mode
+    // ETSI EN 300 706 §12.2: alphanumeric colour codes select alphanumeric mode
+    // (Set-After). Cells after this one are G0 text. holdMosaics and
+    // lastMosaicGlyph are kept; this attribute cell itself was already decided.
+    state.isMosaic = false;
     state.lastBoxCode = 0;
     return;
   }
@@ -238,10 +240,7 @@ function applySetAfter(code: number, state: RowState): void {
  *
  * rowIndex is needed to suppress double-height on row 0 and rows ≥ 23.
  */
-function computeRowModel(
-  cells: readonly number[],
-  rowIndex: number
-): CellDisplay[] {
+function computeRowModel(cells: readonly number[], rowIndex: number): CellDisplay[] {
   const state = freshRowState();
   const result: CellDisplay[] = [];
   // Double-height is only effective on rows 1–22 (not row 0, not rows ≥ 23).
@@ -260,8 +259,7 @@ function computeRowModel(
 
       // Step 2: Decide glyph.
       // Hold mosaics: if hold is on AND we're in mosaic mode, show lastMosaicGlyph.
-      const displayGlyph =
-        state.holdMosaics && state.isMosaic ? state.lastMosaicGlyph : 0x20;
+      const displayGlyph = state.holdMosaics && state.isMosaic ? state.lastMosaicGlyph : 0x20;
 
       // Capture display state AFTER Set-At, BEFORE Set-After.
       const effectiveHeight =
@@ -293,8 +291,7 @@ function computeRowModel(
       // (0x20–0x3F, 0x60–0x7F) are G1 mosaic sextants.
       // Codes 0x40–0x5F are blast-through G0 capitals — treated as alpha text.
       const isMosaicChar =
-        state.isMosaic &&
-        ((code >= 0x20 && code <= 0x3f) || (code >= 0x60 && code <= 0x7f));
+        state.isMosaic && ((code >= 0x20 && code <= 0x3f) || (code >= 0x60 && code <= 0x7f));
 
       if (isMosaicChar) {
         state.lastMosaicGlyph = code;

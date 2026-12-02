@@ -14,8 +14,8 @@
 
 import {
   ALPHA_COLOUR_CODE,
-  type AlphaColour,
   ATTR,
+  type AlphaColour,
   MOSAIC_COLOUR_CODE,
   type MosaicColour,
   PageBuilder,
@@ -47,6 +47,9 @@ const attrNames = [
   "normalHeight",
   "blackBackground",
   "newBackground",
+  // live-show REQ-LIVE-024: the Atlas portrait needs hold/release (0x1E, 0x1F).
+  "holdMosaics",
+  "releaseMosaics",
 ] as const;
 type AttrName = (typeof attrNames)[number];
 
@@ -76,6 +79,8 @@ const SIMPLE_ATTR: Partial<Record<AttrName, number>> = {
   normalHeight: ATTR.NORMAL_HEIGHT,
   blackBackground: ATTR.BLACK_BACKGROUND,
   newBackground: ATTR.NEW_BACKGROUND,
+  holdMosaics: ATTR.HOLD_MOSAICS,
+  releaseMosaics: ATTR.RELEASE_MOSAICS,
 };
 
 const cellOp = z.union([z.string(), z.object({ attr: z.enum(attrNames) })]);

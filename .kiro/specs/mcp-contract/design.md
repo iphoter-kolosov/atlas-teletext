@@ -151,6 +151,18 @@ Resolve channel → sweep expired → read own channel's subpages; for an anonym
 showcase channel (REQ-SAFE-010) → concatenate `.tti` → `text/plain`. `404` when absent, so the TV's
 `PageNotFoundError` path fires and it falls back to fixtures (REQ-HTTP-003).
 
+### `GET /api/decisions/:num`
+The TV asks this on every page change to learn whether the displayed page carries a decision. Lookup is the
+visitor's own channel first, then the showcase for an anonymous visitor (`readDecisionMeta`).
+- decision found → `200` `{ actionId, sealCode, state, chosenKey }`.
+- `:num` is a page number (magazine `1`–`8`, two hex digits) but no decision is attached → **`204 No Content`**,
+  empty body. This is the normal answer for most pages. It used to be `404`, and a browser logs every `404` of a
+  `fetch` as a red console error, so a normal visit logged one per page change (REQ-LIVE-032). The answer does
+  not depend on whether the page itself exists: the TV also shows fixture pages the server has never stored.
+- `:num` is not a page number (`abc`, `1000`, `seed-pay`, a bad percent escape) → `404`, a malformed request.
+
+The TV treats `204` as "no decision" and any `404` as a malformed request or a server without this route.
+
 ### `POST /api/decisions/:id`
 Body `{ key }`. For a showcase decision the action is copied into the visitor's own channel on first touch
 (REQ-SAFE-012), then `verify(...)` runs against the visitor's channel:
@@ -247,6 +259,8 @@ as before. Added for the real-run defects:
   paths, `request_decision`/`read_decision`, cross-visitor isolation, `?channel=X` binding, anonymous-vs-main
   write, showcase readability, per-visitor press isolation, the tamper (changed amount kills the seal), and
   one-time seal use.
+- **`decisions-get.http.test.ts`:** `GET /api/decisions/:num` answers `200` with a decision, `204` without one,
+  `404` for a malformed number.
 
 ---
 

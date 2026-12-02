@@ -2,12 +2,15 @@
  * server.ts — the public stand: one process, one port (env PORT, default 8798).
  *
  *   /api/pages/:num, /api/decisions/:id   → TV HTTP API (http.ts)
+ *   /api/live, /api/live/stream           → Atlas Live status (JSON, SSE)
  *   /mcp                                  → streamable-HTTP MCP transport
  *   /<anything else>                      → the built TV from ../tv/dist (static)
  *
  * Seeds the SHOWCASE channel at first start with pages 100, 101, 150 and 199, so
  * any anonymous visitor (no token) sees them through the read-only showcase
- * fallback. Run with: node --experimental-sqlite --import tsx src/server.ts
+ * fallback. Then starts the Atlas Live feed (env LIVE_EVENTS_FILE), which keeps
+ * pages 400–403 and the index 100 current. Run with:
+ * node --experimental-sqlite --import tsx src/server.ts
  *
  * MCP transport (REQ-MCP-007): the SDK's StreamableHTTPServerTransport is NOT a
  * singleton. One transport + one McpServer are created PER MCP SESSION, keyed by
@@ -39,6 +42,8 @@ import {
   seedPages,
 } from "./engine.js";
 import { createApiHandler } from "./http.js";
+import { LiveFeed } from "./live/feed.js";
+import { enginePageSink } from "./live/pages.js";
 import { buildMcpServer } from "./tools.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -74,7 +79,7 @@ export function seedOnce(engine: Engine): void {
   const { pages, action, seal, pageNum } = demoSeedPages(
     now,
     engine.config.demoKey,
-    engine.config.demoKeyId,
+    engine.config.demoKeyId
   );
   seedPages(engine, pages, now);
   seedAction(engine, action, seal, now, pageNum);
@@ -84,7 +89,9 @@ export interface Stand {
   /** The base URL the stand is listening on, e.g. http://127.0.0.1:52345. */
   readonly url: string;
   readonly engine: Engine;
-  /** Stop the stand: close all MCP sessions, the HTTP server, and the store. */
+  /** The Atlas Live feed (off air when LIVE_EVENTS_FILE is unset). */
+  readonly live: LiveFeed;
+  /** Stop the stand: close the live feed, all MCP sessions, the HTTP server, and the store. */
   close(): Promise<void>;
 }
 
@@ -107,8 +114,12 @@ export async function startStand(options: StartOptions = {}): Promise<Stand> {
   const engine = createEngine(config, options.dbPath ?? ":memory:");
   seedOnce(engine);
 
+  // Atlas Live: after seeding, so its pages 100 and 400–403 replace the seed index.
+  const live = new LiveFeed({ file: config.liveEventsFile, sink: enginePageSink(engine) });
+  live.start();
+
   const staticDir = options.serveStatic ? resolve(__dirname, "../../tv/dist") : null;
-  const apiHandler = createApiHandler({ engine, staticDir });
+  const apiHandler = createApiHandler({ engine, staticDir, live });
 
   // One transport + one server per MCP session (REQ-MCP-007).
   const sessions = new Map<string, McpSession>();
@@ -170,7 +181,7 @@ export async function startStand(options: StartOptions = {}): Promise<Stand> {
           jsonrpc: "2.0",
           error: { code: -32001, message: "unknown or expired MCP session" },
           id: null,
-        }),
+        })
       );
       return;
     }
@@ -185,7 +196,7 @@ export async function startStand(options: StartOptions = {}): Promise<Stand> {
             jsonrpc: "2.0",
             error: { code: -32000, message: "too many open MCP sessions" },
             id: null,
-          }),
+          })
         );
         return;
       }
@@ -223,8 +234,8 @@ export async function startStand(options: StartOptions = {}): Promise<Stand> {
     })();
   });
 
-  const port = options.port ?? Number(process.env["PORT"] ?? 8798);
-  const host = options.host ?? process.env["HOST"] ?? "127.0.0.1";
+  const port = options.port ?? Number(process.env.PORT ?? 8798);
+  const host = options.host ?? process.env.HOST ?? "127.0.0.1";
   await new Promise<void>((r) => httpServer.listen(port, host, r));
 
   const addr = httpServer.address();
@@ -233,6 +244,9 @@ export async function startStand(options: StartOptions = {}): Promise<Stand> {
 
   const close = async (): Promise<void> => {
     clearInterval(reaper);
+    // First: stops the file watchers and the timer, and ends every SSE stream,
+    // so httpServer.close() below never waits on an open event stream.
+    live.close();
     for (const [id, session] of sessions) {
       sessions.delete(id);
       await session.transport.close();
@@ -243,18 +257,21 @@ export async function startStand(options: StartOptions = {}): Promise<Stand> {
     engine.store.close();
   };
 
-  return { url, engine, close };
+  return { url, engine, live, close };
 }
 
 async function main(): Promise<void> {
   const stand = await startStand({
-    dbPath: process.env["ATLAS_DB"] ?? "atlas.sqlite",
+    dbPath: process.env.ATLAS_DB ?? "atlas.sqlite",
     serveStatic: true,
   });
   const port = new URL(stand.url).port;
   process.stdout.write(`atlas-teletext stand listening on ${stand.url}\n`);
   process.stdout.write(`  TV:  ${stand.url}/\n`);
   process.stdout.write(`  MCP: ${stand.url}/mcp (streamable HTTP)\n`);
+  process.stdout.write(
+    `  Atlas Live: ${stand.live.status().onAir ? "on air" : "off air"} (LIVE_EVENTS_FILE)\n`
+  );
   void port;
 }
 
