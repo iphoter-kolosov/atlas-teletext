@@ -1,0 +1,14 @@
+DS,Atlas Teletext
+SP,fixtures/400.tti
+PN,40000
+SC,0000
+PS,8000
+RE,0
+CT,8,T
+OL,0,P400  ATLAS LIVE
+OL,2,  ATLAS LIVE
+OL,4,  OFF AIR - SEE 300
+OL,6,  The live show is not running now.
+OL,7,  Pages 401-403 appear when it starts.
+OL,24,  Index  100
+FL,300,8FF,8FF,8FF,8FF,100

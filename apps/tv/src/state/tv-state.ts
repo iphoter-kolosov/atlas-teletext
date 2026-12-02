@@ -68,6 +68,8 @@ export type FastextColourKey = "red" | "green" | "yellow" | "cyan";
 
 export type TvEvent =
   | { type: "PAGE_LOADED"; pages: TeletextPage[]; num?: string }
+  /** The displayed page was fetched again (live refresh, REQ-SHOW-011): repaint, no channel-change effect. */
+  | { type: "PAGE_REFRESHED"; pages: TeletextPage[]; num: string }
   | { type: "PAGE_NOT_FOUND"; num: string }
   | { type: "DIGIT_ENTERED"; digit: string }
   | { type: "PAGE_REQUESTED"; num: string }

@@ -2,10 +2,11 @@
  * CanvasRenderer — draws a CellDisplay[][] onto an HTMLCanvasElement.
  *
  * Native (unscaled) cell size: 12 × 20 px.
- * Full canvas native: 480 × 500 px (40 cols × 12 px, 25 rows × 20 px).
+ * Full canvas native size: 480 × 500 px (40 cols × 12 px, 25 rows × 20 px).
  *
  * Scale: largest integer k ≥ 1 s.t. k×480 ≤ viewportW AND k×500 ≤ viewportH.
  * If no integer ≥ 1 fits, use min(viewportW/480, viewportH/500).
+ * Show mode (REQ-SHOW-002/003) passes its own size from showLayout via `options.size`, which wins.
  *
  * CSS display size uses 4:3 CRT aspect ratio derived from height:
  *   CSS_W = round(CANVAS_H * scale * 4/3)   ≈ 667 at k=1
@@ -44,6 +45,8 @@ export const CANVAS_H = CELL_H * 25; // 500
 export interface MountOptions {
   /** Film mode (REQ-FILM-001): fill the window height at 4:3 instead of the integer scale. */
   readonly film?: boolean;
+  /** Show mode (REQ-SHOW-002/003): a ready-made size from showLayout; wins over the integer-scale rule. */
+  readonly size?: { readonly scale: number; readonly cssW: number; readonly cssH: number };
 }
 
 export class CanvasRenderer {
@@ -67,6 +70,7 @@ export class CanvasRenderer {
    * This horizontally stretches the canvas to match a real CRT teletext display
    * (REQ-SCR-008 / design.md "4:3 pixel aspect like a CRT").
    * In film mode the CSS size comes from filmScreenSize and `scale` = CSS_H / CANVAS_H.
+   * In show mode (`options.size`) the CSS size and scale come from showLayout.
    */
   mount(
     canvas: HTMLCanvasElement,
@@ -87,6 +91,10 @@ export class CanvasRenderer {
       cssW = size.cssW;
       cssH = size.cssH;
       this._scale = cssH / CANVAS_H;
+    } else if (options.size) {
+      cssW = options.size.cssW;
+      cssH = options.size.cssH;
+      this._scale = options.size.scale;
     } else {
       this._scale = this.computeScale(viewportW, viewportH);
       // CSS display: 4:3 based on height.
@@ -117,11 +125,7 @@ export class CanvasRenderer {
    * @param reveal       When true, concealed cells are shown normally (REVEAL active).
    * @param flashPhase   True = flash "on" phase; false = flash "off" (cells invisible)
    */
-  paint(
-    model: readonly (readonly CellDisplay[])[],
-    reveal: boolean,
-    flashPhase: boolean
-  ): void {
+  paint(model: readonly (readonly CellDisplay[])[], reveal: boolean, flashPhase: boolean): void {
     const ctx = this._ctx;
     if (!ctx) return;
 

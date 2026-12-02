@@ -1,85 +1,127 @@
 /**
- * Atlas TV — styles.
+ * Atlas TV — styles. Show mode, "Atlas Live" (tv-ui REQ-SHOW-001…017).
  *
- * Layout strategy:
- *  - Desktop (> 480 px): screen centred as hero, remote to its right.
- *    The wrapper is a centred flex row. The screen fills the available height
- *    (its canvas CSS size is set by CanvasRenderer.mount); the remote sits
- *    beside it. No visible scrollbars.
- *  - Mobile (≤ 480 px): single column. Screen above, remote below.
- *    The page scrolls as one column (overflow-y: auto on html/body).
- *  - Film mode (?film=1, .tv-wrapper--film): screen only, no padding, no border, no cursor
- *    (REQ-FILM-001…002). The wrapper is position: fixed; app.ts sets its left/top/width/height
- *    inline to whole pixels (REQ-FILM-005), so no flex centring or parent height is involved.
+ * Layout:
+ *  - The TV set is the hero: a dark rounded bezel around the glass (canvas), with the ON AIR lamp in the chin.
+ *    It is centred horizontally. The remote is a compact object BELOW it, centred, at every width.
+ *  - app.ts sizes the canvas with showLayout() and sets --bezel / --chin / --gap on #tv-wrapper, so the
+ *    CSS paddings and the arithmetic cannot drift apart. The page scrolls vertically only when the viewport
+ *    is shorter than the content; scrollbars are never shown.
+ *  - CRT look is CSS only: scanline overlay, vignette, glow, rounded glass. The canvas itself stays crisp
+ *    (image-rendering: pixelated, no CSS scaling of the canvas, size set by mount()).
+ *  - Film mode (?film=1, .tv-wrapper--film): the screen alone, no bezel, no overlays, no lamp, no remote, no
+ *    cursor (REQ-FILM-001…002). The wrapper is position: fixed; app.ts sets left/top/width/height inline.
  *
- * The canvas native size is 480×500 px. CanvasRenderer.mount sets the CSS size
- * to ~667×500 (k=1, 4:3 CRT aspect) or larger at higher integer scales.
- * REQ-REMOTE-003, REQ-REMOTE-004, REQ-SCR-008.
+ * The canvas native size is 480×500 px; the display is 4:3 (667×500 at 1×).
  */
 
 /* === Custom properties === */
 :root {
-  --key-red: #cc0000;
-  --key-green: #007700;
-  --key-yellow: #888800;
-  --key-cyan: #007777;
+  --key-red: #e0262b;
+  --key-green: #1fae4a;
+  --key-yellow: #e6c619;
+  --key-cyan: #1fb5c9;
   --bg: #000000;
   --fg: #ffffff;
-  --remote-bg: #111111;
-  --btn-radius: 4px;
-  --btn-pad: 6px 10px;
+  --bezel: 18px;
+  --chin: 18px;
+  --gap: 12px;
 }
 
 /* === Reset / base === */
-*, *::before, *::after {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  scrollbar-width: none; /* REQ-SHOW-004: no visible scrollbars */
+  -ms-overflow-style: none;
 }
 
-html, body {
-  height: 100%;
-  overflow: hidden;         /* no visible scrollbars on desktop */
+*::-webkit-scrollbar,
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+html,
+body {
+  min-height: 100%;
+  overflow-x: hidden; /* never a horizontal scroll */
+  overflow-y: auto; /* vertical only, and only if the content is taller */
   background: var(--bg);
   color: var(--fg);
   font-family: monospace;
+  scrollbar-width: none;
 }
 
-/* === App wrapper: full viewport, centres the TV + remote === */
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 2px solid #8ab4ff;
+  outline-offset: 2px;
+}
+
+/* === App wrapper: the whole viewport, centres the stack === */
 #app {
-  height: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
-  align-items: center;      /* vertical centring */
-  justify-content: center;  /* horizontal centring */
+  align-items: center;
+  justify-content: center;
 }
 
-/* === TV wrapper: screen (hero) + remote side by side === */
+/* === Stack: set on top, remote below, centred === */
 .tv-wrapper {
   display: flex;
-  flex-direction: row;
-  align-items: center;      /* vertically align screen and remote */
-  justify-content: center;
-  gap: 24px;
-  padding: 16px;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap);
+  width: 100%;
   max-width: 100%;
-  max-height: 100%;
 }
 
-/* === Screen area: shrink-wraps the canvas === */
+/* === The set: bezel, glow === */
+.tv-set {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  padding: var(--bezel);
+  border-radius: 28px;
+  background: linear-gradient(160deg, #23262c 0%, #14161a 55%, #0d0e11 100%);
+  box-shadow:
+    0 0 0 1px #000,
+    0 0 38px rgba(90, 140, 255, 0.14), /* soft glow of the tube */
+    0 18px 40px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 0 18px rgba(0, 0, 0, 0.8);
+}
+
+/* === The glass: shrink-wraps the canvas, rounded corners give the barrel look === */
 .screen-wrapper {
   position: relative;
   flex: 0 0 auto;
-  line-height: 0;           /* no gap under canvas */
+  line-height: 0; /* no gap under canvas */
+  border-radius: 24px / 30px;
+  overflow: hidden;
+  background: #000;
 }
 
 /* === Canvas === */
 #tv-screen {
   display: block;
-  /* REQ-GLYPH-006: the border must sit outside the size set by mount(); with the global
-     border-box a 1000 px screen was resampled to 996 px. */
+  /* REQ-GLYPH-006: no border, content-box, so the size set by mount() is the drawn size. */
   box-sizing: content-box;
   image-rendering: pixelated;
-  border: 2px solid #333;
+  border: none;
+  max-width: none;
 }
 
 #tv-fx {
@@ -89,13 +131,104 @@ html, body {
   pointer-events: none;
 }
 
-/* === Film mode (REQ-FILM-001…002, 005) === */
+/* === CRT overlays (REQ-SHOW-005) === */
+.crt-scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.22) 0,
+    rgba(0, 0, 0, 0.22) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  opacity: 0.35; /* static: nothing flickers */
+}
+
+.crt-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 62%, rgba(0, 0, 0, 0.45) 100%);
+  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.55), inset 0 0 6px rgba(120, 160, 255, 0.12);
+}
+
+/* === Chin with the ON AIR lamp (REQ-SHOW-008) === */
+.tv-chin {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--chin);
+  padding-right: 6px;
+}
+
+.on-air-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  color: #6b6f76;
+  white-space: nowrap;
+}
+
+.on-air-lamp__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #3a3d42; /* dark grey: off air */
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.15);
+}
+
+.on-air-lamp--on {
+  color: #ff7a7a;
+}
+
+.on-air-lamp--on .on-air-lamp__dot {
+  background: #ff2a2a; /* lit: red, glowing, slow pulse */
+  box-shadow: 0 0 6px 2px rgba(255, 42, 42, 0.75), 0 0 14px 4px rgba(255, 42, 42, 0.35);
+  animation: lamp-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes lamp-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* === Film mode (REQ-FILM-001…002, 005; REQ-SHOW-007) === */
 .tv-wrapper--film {
-  position: fixed;          /* left/top/width/height are set inline, in whole pixels */
+  position: fixed; /* left/top/width/height are set inline, in whole pixels */
   max-width: none;
   max-height: none;
   padding: 0;
   gap: 0;
+}
+
+.tv-set--film {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.tv-set--film .screen-wrapper {
+  border-radius: 0;
+  overflow: visible;
+  cursor: none;
+}
+
+.tv-set--film .crt-scanlines,
+.tv-set--film .crt-vignette,
+.tv-set--film .tv-chin {
+  display: none;
 }
 
 .tv-wrapper--film #tv-screen {
@@ -103,48 +236,57 @@ html, body {
   cursor: none;
 }
 
-.tv-wrapper--film .screen-wrapper {
-  cursor: none;
-}
-
 .tv-wrapper--film #remote-container {
   display: none;
 }
 
-/* === Remote control === */
+/* === Remote: a small physical object below the set (REQ-SHOW-013) === */
 #remote-container {
-  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  padding: 0 8px;
 }
 
 #remote {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  background: var(--remote-bg);
-  border-radius: 8px;
-  padding: 12px;
-  min-width: 180px;
+  /* Desktop: one compact strip (REQ-SHOW-025) so the screen gets the height. */
+  display: grid;
+  grid-template-columns: auto auto auto auto;
+  grid-template-areas:
+    "fastext digits nav lang"
+    "channel channel channel channel";
+  align-items: center;
+  justify-content: center;
+  gap: 2px 14px;
+  width: auto;
+  max-width: 100%;
+  padding: 7px 14px 4px;
+  border: 1px solid #2a2d33;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #1d1f24 0%, #121316 100%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
-/* --- Fastext row --- */
+/* --- Fastext: four round colour keys, no text --- */
 .remote__fastext {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  grid-area: fastext;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .fastext-key {
+  width: 34px;
+  height: 34px;
   border: none;
-  border-radius: var(--btn-radius);
-  padding: var(--btn-pad);
-  font-family: monospace;
-  font-size: 0.85em;
-  cursor: pointer;
-  color: #fff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: clip;
-  min-width: 0;
+  border-radius: 50%;
+  padding: 0;
+  box-shadow: inset 0 -3px 5px rgba(0, 0, 0, 0.35), inset 0 2px 3px rgba(255, 255, 255, 0.35), 0 1px
+    3px rgba(0, 0, 0, 0.7);
+}
+
+.fastext-key:active {
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.5), 0 1px 1px rgba(0, 0, 0, 0.7);
 }
 
 .fastext-key:disabled {
@@ -152,164 +294,191 @@ html, body {
   pointer-events: none;
 }
 
-.fastext-key--red    { background-color: var(--key-red); }
-.fastext-key--green  { background-color: var(--key-green); }
-.fastext-key--yellow { background-color: var(--key-yellow); color: #000; }
-.fastext-key--cyan   { background-color: var(--key-cyan); }
+.fastext-key--red {
+  background-color: var(--key-red);
+}
+.fastext-key--green {
+  background-color: var(--key-green);
+}
+.fastext-key--yellow {
+  background-color: var(--key-yellow);
+}
+.fastext-key--cyan {
+  background-color: var(--key-cyan);
+}
 
-/* --- Digit pad --- */
+/* --- Digits: one row 1…9, 0 on wide screens --- */
 .remote__digits {
+  grid-area: digits;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  justify-content: center;
+  gap: 6px;
 }
 
 .remote__digit-row {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  display: contents; /* the four rows dissolve; the keys flow in one line */
 }
 
 .remote__digit-spacer {
-  /* placeholder for null keys in the layout */
+  display: none;
 }
 
 .digit-key {
+  width: 36px;
+  height: 30px;
   border: 1px solid #444;
-  border-radius: var(--btn-radius);
-  padding: var(--btn-pad);
-  background: #222;
+  border-radius: 8px;
+  padding: 0;
+  background: linear-gradient(180deg, #2c2f35, #1e2024);
   color: #fff;
-  font-family: monospace;
-  font-size: 1em;
-  cursor: pointer;
+  font-size: 14px;
   text-align: center;
 }
 
-.digit-key:hover,
-.digit-key:focus {
-  background: #333;
-  outline: 2px solid #777;
+.digit-key:hover {
+  background: #353941;
 }
 
-/* --- Nav row (Index / Hold / Reveal) --- */
+/* --- Icon keys: INDEX (house), REVEAL (?), HOLD (pause) --- */
 .remote__nav {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  grid-area: nav;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
 }
 
 .nav-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 30px;
   border: 1px solid #555;
-  border-radius: var(--btn-radius);
-  padding: var(--btn-pad);
-  background: #1a1a1a;
-  color: #fff;
-  font-family: monospace;
-  font-size: 0.8em;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: clip;
+  border-radius: 8px;
+  padding: 0;
+  background: linear-gradient(180deg, #2a2d33, #1a1c20);
+  color: #e8e8e8;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
 }
 
-.nav-key:hover,
-.nav-key:focus {
-  background: #2a2a2a;
-  outline: 2px solid #777;
+.nav-key:hover {
+  background: #353941;
 }
 
-/* --- Language switcher (RU · EN · HU; current lang hidden) --- */
-/* Only 2 buttons are shown at any time (the two non-current languages). */
+.key-icon {
+  display: block;
+}
+
+/* --- Language switcher (RU · EN · HU; the current language is not a button) --- */
 .remote__lang {
+  grid-area: lang;
   display: flex;
-  gap: 4px;
   justify-content: flex-end;
+  gap: 4px;
 }
 
 .lang-btn {
   border: 1px solid #555;
-  border-radius: var(--btn-radius);
-  padding: 4px 8px;
-  background: #1a1a1a;
+  border-radius: 6px;
+  padding: 3px 6px;
+  background: #1a1c20;
   color: #aaa;
-  font-family: monospace;
-  font-size: 0.75em;
-  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
-.lang-btn:hover,
-.lang-btn:focus {
-  background: #2a2a2a;
-  outline: 2px solid #777;
+.lang-btn:hover {
+  background: #2a2d33;
   color: #fff;
 }
 
-/* === Mobile layout (≤ 480 px) === */
+/* --- Channel label --- */
+.remote__channel {
+  grid-area: channel;
+  font-size: 10px;
+  line-height: 1.2;
+  color: #7c8088;
+  text-align: center;
+  overflow-wrap: anywhere; /* words wrap, nothing is cut */
+}
+
+.remote__channel:empty {
+  display: none;
+}
+
+/* === Narrow screens (≤ 480 px): set on top, compact remote, 3 × 4 keypad with 0 centred === */
 @media (max-width: 480px) {
-  html, body {
-    overflow-y: auto;         /* allow scrolling the combined layout as one column */
-    overflow-x: hidden;
-  }
-
+  /* The set sits at the top of the phone screen; the remote follows below it. */
   #app {
-    height: auto;
-    min-height: 100%;
     align-items: flex-start;
-    padding-top: 8px;
-    padding-bottom: 8px;
   }
 
-  .tv-wrapper {
-    flex-direction: column;
-    align-items: center;
-    gap: 16px;
-    padding: 8px;
-    width: 100%;
+  /* Tighter than before: padding 12 → 8, gaps 8 → 6, navigation and language share one row.
+     Every key is at least 40 px high (touch target). Desktop is untouched. */
+  #remote {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "fastext fastext"
+      "digits digits"
+      "nav lang"
+      "channel channel";
+    justify-items: center;
+    gap: 6px 8px;
+    max-width: 360px;
+    padding: 8px 12px;
   }
 
-  .screen-wrapper {
-    width: 100%;
-    display: flex;
+  .remote__digits {
+    display: grid;
+    grid-template-columns: repeat(3, 56px);
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .remote__digit-spacer {
+    display: block; /* keeps 0 in the middle column */
+  }
+
+  .digit-key {
+    width: 56px;
+    height: 40px;
+    font-size: 16px;
+  }
+
+  .fastext-key {
+    width: 40px;
+    height: 40px;
+  }
+
+  .nav-key {
+    width: 44px;
+    height: 40px;
+  }
+
+  .remote__lang {
     justify-content: center;
   }
 
-  #tv-screen {
-    /* On phone, canvas CSS size is already set by mount() to fit the viewport width.
-       Use max-width: 100% as a safety guard against horizontal overflow.
-       border-box here keeps the 2 px border inside that 100% (phone scales are
-       non-integer anyway, REQ-SCR-008). */
-    box-sizing: border-box;
-    max-width: 100%;
-    height: auto;
-  }
-
-  #remote-container {
-    width: 100%;
-  }
-
-  #remote {
-    width: 100%;
-    min-width: unset;
-  }
-
-  .remote__fastext {
-    grid-template-columns: repeat(4, 1fr);
-  }
-
-  /* Film mode keeps its full-window layout on narrow screens too. */
-  .tv-wrapper--film {
-    padding: 0;
-    gap: 0;
+  .lang-btn {
+    min-width: 44px;
+    min-height: 40px;
   }
 }
 
-/* === Reduced motion === */
+/* === Reduced motion (REQ-SHOW-006): nothing moves, scanlines off === */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
     transition: none !important;
+  }
+
+  .crt-scanlines {
+    display: none;
   }
 
   /* The fx.ts module checks this via matchMedia at runtime and skips the effect. */

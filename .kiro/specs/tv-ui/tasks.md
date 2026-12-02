@@ -289,10 +289,121 @@ Not run: this session has no shell; the architect runs `pnpm --filter @atlas/tv 
 
 ---
 
+# Show mode — "Atlas Live" (REQ-SHOW-001…020)
+
+Added 2026-12-02. Every task is test-first: the test file is written before the module it covers.
+Not run: this session has no shell; the architect runs `pnpm --filter @atlas/tv test --run`, `tsc`, `biome`,
+`vite build` and Playwright.
+
+## ✅ Task 21 — Show layout maths (REQ-SHOW-002, 003; T-SHOW-01)
+
+Deliverables:
+- `src/show-layout.test.ts`, `src/show-layout.prop.test.ts` (written first): whole-pixel scale when ≥ 1 fits and
+  it is the largest that fits; fit-to-width below 1× (390 × 844 → full width inside the 8 px bezel); never wider
+  than `vw`; shrinks for short windows; `RangeError` on invalid input; monotonic in `vh`.
+- `src/show-layout.ts` — `showLayout(vw, vh, remoteH, bezel)`, `showBezel(vw)`, constants `SHOW_BEZEL`,
+  `SHOW_BEZEL_PHONE`, `SHOW_CHIN`, `SHOW_GAP`, `SHOW_MIN_SCALE`.
+- `src/renderer/canvas-renderer.ts` — `mount(..., { size })` option: a ready-made `{ scale, cssW, cssH }` wins over
+  the integer-scale rule.
+
+## ✅ Task 22 — Live status, default page, refresh rule (REQ-SHOW-011, 012; T-SHOW-02)
+
+Deliverables:
+- `src/live/live.test.ts` (first): `parseLiveStatus` strictness; `parseLiveMessage`; `defaultPageFor`; `probeLive` /
+  `chooseDefaultPage` with a fake `fetch` and fake timers (on air → 400; off air, 404, 500, network error, bad body,
+  slower than 800 ms, never answering → 100; the request is aborted; no timer left behind); `isLivePage`
+  (100, 400–403 only); `shouldRefresh`.
+- `src/live/live.ts` — the functions above; off air is a result with a reason code, not a swallowed error.
+
+## ✅ Task 23 — SSE feed and ON AIR lamp (REQ-SHOW-008…011; T-SHOW-03)
+
+Deliverables:
+- `src/live/feed.test.ts` (first): a fake `EventSource` source; lamp lit / dark from `onAir`; stream error darkens the
+  lamp; unusable messages are ignored with a warning; the stream opens once; refresh asked only for a new `version`
+  on 100 / 400–403; lamp `role="status"` and `aria-label` in EN, RU, HU.
+- `src/live/lamp.ts` — `Lamp`: `div#on-air-lamp[role=status]`, `set`, `setLang`.
+- `src/live/feed.ts` — `LiveFeed`, `LiveSource`, `browserSource` (adapter over `EventSource`).
+- `src/state/tv-state.ts` — new event `PAGE_REFRESHED`; `src/nav/navigator.ts` handles it (drops a late answer,
+  keeps the subpage index, does not touch rotation, HOLD or decision state).
+
+## ✅ Task 24 — Compact remote with icons, i18n labels (REQ-SHOW-013…015; REQ-SHOW-010 labels)
+
+Deliverables:
+- `src/remote/i18n.test.ts`, `src/remote/remote.test.ts` (updated first): new keys in EN/RU/HU; Fastext keys
+  without text; digits 1–9, 0; 0 centred in the keypad; SVG / `?` icons; every key has `aria-label` and `title`
+  that follow the language; language buttons stay RU · EN · HU minus the current one.
+- `src/remote/i18n.ts` — keys `key.*`, `lang.*`, `live.*`.
+- `src/remote/remote.ts` — redesigned DOM, `updateLang` rewrites all labels.
+
+## ✅ Task 25 — Show layout in the app, CSS, CRT look (REQ-SHOW-001, 004…007, 016, 017; T-SHOW-04)
+
+Deliverables:
+- `src/app.show.test.ts`, `src/style.show.test.ts` (first): DOM order (remote after the set), sizes at 1536 × 735 and
+  390 × 844, re-layout on resize, film mode unchanged; default page on air / off air / 404 / timeout / user already
+  dialled; lamp from the probe and from the stream, no polling, language, `destroy()`; live refresh with no
+  channel-change effect and nothing on other pages; keyboard and language switcher; stylesheet guards (no ellipsis,
+  scrollbars hidden, scanlines, vignette, reduced motion, canvas has no transform).
+- `src/app.ts` — set + chin + lamp + overlays, `showLayout` on start / resize / remote `ResizeObserver`, first page
+  decided by `probeLive` (800 ms), `LiveFeed`, `PAGE_REFRESHED` repaint without `playChannelChange`.
+- `src/style.css` — show layout, bezel, glass, scanlines, vignette, lamp, compact remote, phone layout.
+
+## ✅ Task 26 — Fixture 400, Playwright show tests, base URL (REQ-SHOW-017…020; T-SHOW-05)
+
+Deliverables:
+- `fixtures/400.tti` — header row, "ATLAS LIVE", "OFF AIR - SEE 300".
+- `e2e/show.test.ts` — at 1536 × 735 and 390 × 844: no horizontal scroll, no `text-overflow: ellipsis`, scrollbars
+  hidden, remote below the screen, both centred, 101 by keyboard and by clicks (one request each), red Fastext key,
+  dial 400, icon-only keys with labels, film mode unchanged, reduced motion; with `ATLAS_BASE_URL` also lamp lit and
+  400 as the default page. Screenshots `e2e/screenshots/show-<viewport>-<page>.png`.
+- `playwright.config.ts` — `ATLAS_BASE_URL` → no `webServer`, that URL as `baseURL`.
+- `e2e/smoke.test.ts` — selectors follow the new key labels.
+
+## ✅ Task 27 — Journal entry (REQ-SHOW)
+
+Deliverables:
+- `.kiro/specs/tv-ui/journal-show.md` — dated entry for the architect to merge into `docs/kiro-journal.md`.
+
+## ✅ Task 28 — Show mode: fixes after the architect's browser check (2026-12-02)
+
+The architect ran vitest (253/254), tsc (clean), vite build (OK) and checked 1536 × 735 and 390 × 844 in a real browser
+against a stand with a live feed. Not run here (no shell); the architect re-runs `pnpm --filter @atlas/tv test --run`,
+`tsc` and `biome`.
+
+### ✅ Task 28.1 — Default-page race (REQ-SHOW-012)
+- `src/app.show.test.ts`: the keyboard test first advances past the probe (900 ms) and flushes promises, checks the
+  default page was requested, clears the event log, then presses keys. The assertion is unchanged.
+- `src/app.ts`: `_userActed` is set by any dial / key event (`DIGIT_ENTERED`, `PAGE_REQUESTED`, `FASTEXT_PRESSED`,
+  `INDEX_PRESSED`, `HOLD_PRESSED`, `REVEAL_PRESSED`); if set, the default-page choice is dropped.
+- New tests: half-dialled number, HOLD key, click on a remote key, and a control without input.
+
+### ✅ Task 28.2 — `204 No Content` means no decision
+- `src/api/decision-api.ts`: 204 is treated like 404 (null, body not read).
+- `src/api/decision-api.test.ts` (new): 204, 404, 204 does not read the body, 200 with a decision, network error.
+
+### ✅ Task 28.3 — Favicon
+- `index.html`: inline SVG data URI, teal `#3ad6c4` rounded square with a red dot (the ON AIR lamp).
+
+### ✅ Task 28.4 — Phone remote height (≤ 480 px only)
+- `src/style.css`: padding 12 → 8, gaps 8 → 6, keypad gap 6 → 4; navigation and language share one row; every key at
+  least 40 px high (digits 56 × 40, Fastext 40 × 40, nav 44 × 40, language min 44 × 40). Desktop rules unchanged.
+
+### ✅ Task 29 — Architect review fixes (2026-12-02, done by the architect after two Kiro passes)
+- 29.1 `app.show.test.ts` key-order test: the bus emits nested events synchronously, so the key events are compared
+  in order without `PAGE_REQUESTED`, and the page requests are checked separately (first 101, last 100).
+- 29.2 REQ-SHOW-024: `remote.updateFastext(page, decisionPending)`; `app.ts` passes it on every repaint and on
+  `DECISION_META`. Test in `remote.test.ts`. Found by Playwright against the live stand (red key disabled on 101).
+- 29.3 REQ-SHOW-025: desktop remote is one strip (style.css `#remote` grid "fastext digits nav lang").
+- 29.4 REQ-SHOW-026: `showLayout` uses whole-pixel rows; unit, property, app and e2e tests updated
+  (1536 × 735 → 800 × 600, was 667 × 500).
+- 29.5 `playwright.config.ts`: the phone project runs on Chromium (Pixel 7 profile, 390 × 844); WebKit is not
+  installed on the build host.
+
+---
+
 ## Done criteria for the whole spec
 
 - All vitest tests pass: `pnpm --filter @atlas/tv test --run`.
-- Playwright smoke tests pass: `pnpm --filter @atlas/tv exec playwright test`.
+- Playwright smoke and show tests pass: `pnpm --filter @atlas/tv exec playwright test`.
 - `biome check apps/tv/src` reports zero errors.
 - Screenshots at 1536×735 and 390×844 are committed to `e2e/screenshots/`.
 - No `any` in TypeScript source.

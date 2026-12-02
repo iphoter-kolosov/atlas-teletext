@@ -681,3 +681,162 @@ REQ-BRK-001…007, `tv-ui` REQ-FILM-001/005/006), then tasks (T-BRK-01, Tasks 19
   `engine.ts`, `tools.ts`, `film.ts`, `app.ts`, `style.css`, the touched tests, the mcp-contract and tv-ui
   spec docs and this journal were rewritten whole, the same content plus the changes above. A `git diff` on this
   file should show only the new entry.
+
+## 2026-12-02 · spec `live-show` · "Atlas Live" (written and implemented in one session, no shell)
+
+Built the live show. A JSONL file from a private anonymiser becomes pages 400–403 and a new first row on page 100.
+The spec came first (`.kiro/specs/live-show/{requirements,design,tasks}.md`, ids `REQ-LIVE-xxx`), then every task,
+test first. Kiro has no shell here, so **nothing below has been run**. The architect runs `pnpm install` (fast-check was
+added to `apps/mcp`), then vitest, tsc and biome.
+
+### What was built (all under `apps/mcp/src/live/` unless noted)
+- `contract.ts` `parseLiveLine`: the second privacy layer. Exactly 7 keys, the regexes and enums from the brief, and
+  `at` must be a 15-minute multiple that is not in the future. The agent comes back as an integer. `now` is an
+  optional second argument, so tests need no clock.
+- `phrases.ts`: the only place with on-screen words. `vocabulary()` is the word set the property tests check pages against.
+- `feed.ts` `LiveFeed`: `fs.watch` on the file and on its directory, a byte offset, a partial trailing line, CRLF.
+  Truncation or a new inode triggers a re-read from 0. One `setTimeout` to the next 15-minute boundary, and
+  `LiveFs`/`LiveClock` are injected. A line that grows past 202 characters is no longer buffered and is counted once
+  as rejected.
+- `budget.ts`, `view.ts`: live events become `AgentEvent`s and go through the editor (`validateEvent`,
+  `mergeByDedupeKey`, `orderQueue`, `decideInterrupts`).
+- `portrait.ts` and `fixtures/atlas-portrait.txt` (24×33 px, 11 rows), `pages.ts` (400–403, index 100, `enginePageSink`).
+- `http.ts`: `GET /api/live` and `GET /api/live/stream` (SSE, `: keep-alive` every 25 s). `server.ts` starts the feed
+  after `seedOnce` and closes it first in `close()`, which also ends open SSE streams. `config.ts`: `liveEventsFile`
+  from `LIVE_EVENTS_FILE`. `contract.ts` (the MCP one) accepts `holdMosaics`/`releaseMosaics`. Hook
+  `.kiro/hooks/live-privacy-check.json`.
+
+### Design choices worth a second look
+- **The double-height title is not beside the portrait.** The brief put it to the right of the portrait. In Level 1 a
+  double-height row blanks the whole row below it (teletext-spec, Set-After table, and `PageBuilder` refuses writes to
+  the shadow row), so a title on a portrait row would erase the next portrait row. The title is on rows 1–2 and the
+  portrait on rows 3–13.
+- **The portrait picture is 9 cells wide inside the 12 reserved cells.** Each row starts with two attribute cells
+  (mosaic colour, hold) that show as blanks. Cell 11 must be blank so the closing alpha attribute (Set-After, which shows
+  the held glyph) repeats nothing; otherwise the converter fails with `PORTRAIT_MARGIN`. The fixture is drawn so that
+  the cell a colour change replaces falls at the hair/face boundary (cells 3 and 8), where the repeated neighbour reads
+  as an edge.
+- **Gap across midnight.** `decideInterrupts` only sees one day's prior interrupts, so a non-critical ask within 1 h of
+  the previous day's last interrupt would get through. `budget.ts` holds it back before calling the editor.
+- **Same-instant ties.** Times are rounded to 15 minutes, so many asks share an `at`. The walk orders by `at`, then
+  urgency descending, then id, so the most urgent ask gets the interruption rather than the lowest id.
+- **Page 100 copies the six existing rows** into `pages.ts` instead of extending `buildShowcaseIndexPage`, because the
+  in-place edit to `engine.ts` was denied. `pages.test.ts` compares the live index with `demoSeedPages()[0]` row by row,
+  so any drift fails. When an edit is possible, give `buildShowcaseIndexPage` an optional live label and delete the copy.
+  The live feed overwrites the seeded 100 in the showcase at start.
+
+### Could not verify
+- Nothing was run: no tests, `tsc` or `biome`. The golden table in `portrait.test.ts` and the row and column numbers in
+  `pages.test.ts` were worked out by hand from the fixture and the sextant bit table, and checked twice. If one fails,
+  check that arithmetic before changing code.
+- How the portrait looks. Colour-change cells repeat their left neighbour in the old colour, so the TV picture differs
+  slightly from the fixture. Someone needs to look at it on a real screen.
+- `fs.watch` on the host's file system. Network mounts may deliver no events. The real-file tests
+  (`stand.live.test.ts`, `http.live.test.ts`) use a local temp dir. If the directory of `LIVE_EVENTS_FILE` does not
+  exist at start, the directory watch fails (logged with its error code) and the file is not seen until a restart.
+- Events older than 24 h leave the model, so an unanswered ask older than a day disappears from 401. That follows the
+  input contract ("keep only events with at ≥ now − 24 h"). The owner should decide whether that is acceptable.
+- The privacy hook fired after every save under `apps/mcp/src/live/`, but there was no shell to run it. The command is
+  in the hook file.
+
+### Tooling note
+- `str_replace`, `fs_append`, `sed` and the `createHook` tool were denied. `config.ts`, `contract.ts`, `http.ts`,
+  `server.ts`, `index.ts`, `package.json`, `phrases.ts`, `pages.ts`, `pages.test.ts` and `feed.test.ts` were rewritten
+  whole, and the hook was written with `fs_write` in the existing v1 format.
+
+## 2026-12-02 · spec `live-show` · fixes after the architect's run (T-LIVE-13…18)
+
+The architect ran `apps/mcp` (vitest 247/252, 5 failures, tsc clean) and looked at the stand in a browser with a live
+feed (42 events). The pages work and look good. Six fixes; nothing below was run (no shell). `str_replace` and
+`fs_append` were denied again, so every file listed was written whole.
+
+- **Fix 1, shared screen model (T-LIVE-13).** An alpha colour code (0x01–0x07) did not leave mosaic mode in `computeScreenModel`, so the side text on 400 drew "DIAL 300" as "DIAL ▚▖" and "CRITICAL! LOOK AT 401" lost its "!" and digits, on the TV too. Cause: `applySetAfter` said "Does NOT exit mosaic mode", and the steering line "leaves mosaic mode" was misread as "keeps" when it meant "exits". Now `state.isMosaic = false` there (ETSI EN 300 706 §12.2, hold state kept, the alpha attribute cell itself still shows the held mosaic), steering reworded to "switches to alphanumeric mode (exits mosaic mode)", new `screen-model.alpha-mode.test.ts` (`mosaicRed, holdMosaics, 0x7F, alphaWhite, "300!"` → text `3`,`0`,`0`,`!`). No existing test encoded the old behaviour: `screen-model.test.ts` never put text after an alpha colour in mosaic mode, and `screen-reader.test.ts` "mosaic cells are omitted" passes either way because its "TEXT" is 0x54–0x58, which is blast-through.
+- **Fix 2, `phrases.test.ts` (T-LIVE-14).** The upper-case G0 check failed on the lower-case placeholder `{n}` itself; the test now strips `{n}` before matching (and still forbids any other brace).
+- **Fix 3, portrait fixture (T-LIVE-15).** The architect redrew `atlas-portrait.txt` (three-quarter view, not touched by me): the golden table in `portrait.test.ts` was recomputed by hand for all 11 rows, and the cyan visor cells are now portrait rows 4 and 5, columns 7 and 8 (column 6 is the colour-change cell that repeats the red mosaic); `pages.test.ts` follows. Same hand-arithmetic risk as before: if a golden row fails, check the arithmetic first.
+- **Fix 4, page 100 collision (T-LIVE-16).** The TV writes "Your channel: KEY" on row 19 of page 100 (`CHANNEL_ROW`) and it drew over the portrait. Page 100 now carries a bust crop (first 7 portrait rows, rows 12–18) with the caption beside it, row 19 stays empty, and a test checks row 19 is all 0x20 and rows 19–23 hold no portrait cell. REQ-LIVE-023 changed, REQ-LIVE-031 added.
+- **Fix 5, `GET /api/decisions/:num` (T-LIVE-17).** It answered 404 for every page without a decision, so a browser logged a red console error on each page change (6 in a normal visit). It now answers `204 No Content` for any well-formed page number (1–8 plus two hex digits) with no decision, and keeps 404 for a malformed number; the 204 does not depend on the page being stored, because the TV also shows fixture pages. New `test/decisions-get.http.test.ts`, mcp-contract design note updated, REQ-LIVE-032 added. `apps/tv` untouched.
+- **Fix 6, privacy tests re-checked (T-LIVE-18).** Read, not changed: `rowText` now returns the digits and "!" on portrait rows, `pageWords` takes letters only, and the forbidden-value check sees a few more cells that no template can produce, so by reading they still hold. They have not been run, and the save hook on `apps/mcp/src/live/` was not run either (no shell).
+
+### Changed / new files (T-LIVE-13…18)
+- Changed: `packages/teletext/src/screen-model.ts`, `.kiro/steering/teletext-spec.md`, `apps/mcp/src/live/pages.ts`, `apps/mcp/src/live/pages.test.ts`, `apps/mcp/src/live/phrases.test.ts`, `apps/mcp/src/live/portrait.test.ts`, `apps/mcp/src/http.ts`, `.kiro/specs/live-show/{requirements,design,tasks}.md`, `.kiro/specs/mcp-contract/design.md`, `docs/kiro-journal.md`.
+- New: `packages/teletext/src/screen-model.alpha-mode.test.ts`, `apps/mcp/test/decisions-get.http.test.ts`.
+- Still stale: `.kiro/specs/teletext-format/design.md` line 337 says alpha colour "leaves mosaic mode" (same misreading); not edited.
+
+## 2026-12-02 · spec `tv-ui` · show mode "Atlas Live" (REQ-SHOW-001…020, Tasks 21–27)
+
+For the architect to merge into `docs/kiro-journal.md` (another session was editing that file, so this entry lives here).
+Written without a shell: nothing below was run. Every "expected" is reasoning, not a test result.
+
+### What changed and why
+- **Layout.** The TV set (bezel + glass + chin with the ON AIR lamp) is the hero, centred. The remote sits below it at every
+  width. `showLayout(vw, vh, remoteH, bezel)` (pure, `src/show-layout.ts`) picks the largest whole-pixel scale of the 480 × 500
+  canvas (4:3 display, 667 × 500 at 1×); below 1× it takes the fractional scale that fits width and height. `App.layout()`
+  measures the remote (`offsetHeight`) and re-runs on `resize` and on a `ResizeObserver` of the remote.
+- **CRT look** is CSS only: bezel, glow, rounded glass, static scanlines (`repeating-linear-gradient`, opacity .35), vignette. The
+  canvas has no CSS transform; `image-rendering: pixelated`. Reduced motion removes scanlines and the lamp pulse.
+- **Live.** One `GET /api/live` at load sets the lamp and picks the first page (400 on air, else 100; 800 ms limit, request aborted).
+  Then one `EventSource` on `/api/live/stream` drives the lamp. A new `version` while page 100 or 400–403 is shown re-fetches that
+  page and emits the new `PAGE_REFRESHED` event; only `PAGE_LOADED` plays the channel-change effect, so a refresh never flickers.
+- **Remote.** Round Fastext keys without text, digits 1–9 0 (one row; 3 × 4 keypad with 0 centred on phones), icon keys (SVG house,
+  `?`, SVG pause bars). Every key has `aria-label` and `title` from i18n (new keys `key.*`, `lang.*`, `live.*`). The language
+  switcher is unchanged in behaviour.
+- **Playwright** `e2e/show.test.ts`; `playwright.config.ts` reads `ATLAS_BASE_URL` (no web server when set). Fixture `400.tti`.
+
+### Decisions to look at
+- **Below 1× I used `min(width scale, height scale)`, not "width only".** On a phone the width wins, so the screen is full width as
+  asked. On a short wide window (1536 × 500) width-only would give a 1470 px screen and a scroll; `min` keeps the set on screen.
+  Scale never drops below 0.25 unless the width itself is smaller.
+- **Rounding bug found by reasoning, before any run.** First draft used `floor(min(wScale, hScale))`. The 4:3 width is rounded
+  (1333.33 → 1333), so at `availW = 1333` the width allows 2× but the floor gives 1×; the property test "largest scale that fits"
+  would have failed. `showLayout` now adds a short loop that tries `k + 1` with the rounded width, and `show-layout.test.ts` has a
+  case for it (1369 px wide allows 2×, 1368 px does not).
+- **Stream error darkens the lamp.** The spec was silent; after an error the on-air state is unknown, and a lit lamp would lie.
+  `EventSource` reconnects and the next message lights it again.
+- **First page is now async** (waits for the probe, max 800 ms). A page dialled during the wait wins. Existing film tests stub
+  `fetch` with a 404, so the probe answers "off air" and the old behaviour (page 100) is kept.
+- **`vite preview` answers unknown `/api/*` with `index.html` (HTTP 200).** `/api/live` therefore returns HTML there. The probe
+  treats a body that is not the contract shape as off air (`bad-body`), so the preview build lands on 100. The stream request gets
+  the wrong MIME type, `EventSource` fails once, the lamp stays dark.
+- **Old word labels are gone from the remote.** `remote.test.ts` had a test that read "Tartás" as the text of the hold key; it now
+  reads the `aria-label` / `title` ("Oldal megtartása"). `smoke.test.ts` looked for `aria-label='red Fastext key'`; it now uses
+  `data-key` plus the i18n label ("Red key"). Digit labels stay "Digit n" in EN, so older selectors still work.
+- Phone: `#app` is top-aligned at ≤ 480 px so the set is at the top; wider screens centre the stack vertically.
+
+### Could not verify (no shell)
+- None of vitest, `tsc --noEmit`, biome, `vite build` or Playwright was run.
+- **Remote height at 1536 × 735.** I estimate about 116 px (padding 20 + digit row 30 + gap 8 + Fastext row 34 + gap 8 + channel line
+  about 12). With the set (500 + 2 × 18 + 18 chin) and the 12 px gap this is about 694 px of 735, so 1× fits. If the real
+  height is more than about 150 px the screen falls to a fractional scale; the e2e check `Math.round(screen.height) % 500 === 0`
+  would then fail on purpose.
+- That `decodeTti` accepts `400.tti` as written: no ESC control codes (I could not be sure the write tool emits a real ESC byte), no
+  empty `OL` lines (only rows 0, 2, 4, 6, 7, 24 are present), Fastext `FL,300,8FF,8FF,8FF,8FF,100`. The page is plain white text.
+- jsdom details in `app.show.test.ts`: `vi.spyOn(HTMLElement.prototype, "offsetHeight", "get")`, `vi.mock` of `./renderer/fx.js`, and
+  `vi.advanceTimersByTimeAsync` flushing the whole fetch → decode → emit chain in 5 ms steps (I call `flush()` twice where a page
+  load must finish). If one of these is flaky, raise the step, not the assertions.
+- `getComputedStyle(document.documentElement).scrollbarWidth` in the e2e test needs a Chromium that supports `scrollbar-width` (121+).
+- Against a real stand (`ATLAS_BASE_URL`) page 101 may be a decision page; the red-key e2e step therefore accepts either a new
+  `/api/pages/…` request or a request to `/api/decisions/…`.
+
+### Tooling note
+- `str_replace` and `fs_append` were denied again on existing files (and a shell call was denied), so `requirements.md`, `design.md`,
+  `tasks.md`, `style.css`, `tv-state.ts`, `navigator.ts`, `canvas-renderer.ts`, `remote.ts`, `i18n.ts` and their tests, `app.ts`,
+  `smoke.test.ts` and `playwright.config.ts` were rewritten whole. Expect large diffs. The old text is kept except where the show-mode
+  work needed a change; short notes in `requirements.md` at REQ-SCR-008, REQ-FILM-004, REQ-REMOTE-004 and REQ-I18N-002 mark what show
+  mode supersedes.
+
+### Architect's review fixes (2026-12-02, Task 28; not run, no shell)
+- Default-page race: the keyboard test now awaits the default-page decision (advance 900 ms, flush) before clearing the log; `App` also drops the default page once the user dials or presses any key (`_userActed`), with four new tests.
+- 204 No Content: `fetchDecisionMeta` treats 204 like 404 (no decision, body not read); new `decision-api.test.ts` covers 204, 404, 200 and a network error.
+- Favicon: inline SVG data URI in `index.html` (teal `#3ad6c4` rounded square, red dot), so `/favicon.ico` is no longer requested.
+- Phone remote: at ≤ 480 px only, smaller padding and gaps, nav and language on one row, all keys ≥ 40 px high; desktop CSS unchanged (`style.css` rewritten whole again; `str_replace` was denied).
+
+## 2026-12-02 · architect review of Atlas Live (live-show + tv-ui show mode)
+
+- **Two Kiro sessions in parallel**, one per spec (apps/mcp + packages vs apps/tv), each with its own journal file so neither rewrote the other's entry; merged here.
+- **Real teletext defect found by the live check, not by tests:** digits next to the portrait were drawn as mosaics. Cause in the shared screen model (alpha colour did not exit mosaic mode); the steering line was ambiguous. Kiro fixed the model, the steering and added tests (round 2).
+- **Live-stand Playwright found a pre-existing UX defect:** on decision page 101 the on-screen red key was disabled (no red FL link), so only keyboard users could sign. Fixed by the architect (REQ-SHOW-024).
+- **Privacy proven on the running stand:** a line with extra `name`/`amount`/`url` keys and a line with `"agent":"Igor"` were rejected (`REJECTED LINES` on 403 counted them); none of IGOR, KOLOSOV, 12000, HTTPS, EVIL appears on pages 100/400–403.
+- **Event-driven proven:** appending a line to the file pushed a new SSE `version` and page 400 on an open TV showed the new board line without a reload; a stand started before the file existed went on air when the file appeared.
+- **Review round (coordinator, 07:03):** screen too small on 1536 × 735 and portrait unreadable. The architect changed the layout rule to whole-pixel rows (800 × 600 instead of 667 × 500, REQ-SHOW-026), made the desktop remote one strip (REQ-SHOW-025) and redrew the portrait (front view, 14 cells, blue visor, T-LIVE-19).
+- Small test fixes by the architect after Kiro's second pass: nested bus-event order in one TV test; `/api/decisions/999` is not a page number (magazine 9), test uses 899; Playwright phone project on Chromium.
+- Lesson: a test written against the same screen model as the page builder cannot see that the model itself is wrong — the browser screenshot did.

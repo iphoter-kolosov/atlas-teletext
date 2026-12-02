@@ -1,8 +1,10 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 /**
  * T-SMOKE-01: Playwright smoke tests for Atlas TV.
  *
  * Test flow:
- *   1. Load the TV at / — page 100 (index) loads automatically.
+ *   1. Load the TV at / — the default page loads automatically (100 off air, 400 on air).
  *   2. Dial page 101 using the on-screen digit buttons.
  *   3. Confirm page 101 is shown (canvas is visible).
  *   4. Press the red Fastext key (which on page 101 links to page 200).
@@ -12,14 +14,12 @@
  * Acceptance: both desktop (1536×735) and mobile (390×844) tests pass.
  */
 import { expect, test } from "@playwright/test";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCREENSHOTS_DIR = path.resolve(__dirname, "screenshots");
 
 test.describe("T-SMOKE-01: Atlas TV smoke test", () => {
-  test("loads the TV and shows the canvas", async ({ page, browserName, viewport }) => {
+  test("loads the TV and shows the canvas", async ({ page }) => {
     await page.goto("/");
 
     // The canvas should be visible immediately.
@@ -34,7 +34,7 @@ test.describe("T-SMOKE-01: Atlas TV smoke test", () => {
   test("dial 101 and press red Fastext key", async ({ page, viewport }) => {
     await page.goto("/");
 
-    // Wait for the initial page 100 to load.
+    // Wait for the initial page to load.
     const canvas = page.locator("#tv-screen");
     await expect(canvas).toBeVisible({ timeout: 5_000 });
 
@@ -73,9 +73,15 @@ test.describe("T-SMOKE-01: Atlas TV smoke test", () => {
   test("remote control is accessible (aria-labels present)", async ({ page }) => {
     await page.goto("/");
 
-    // All Fastext buttons should have aria-labels.
-    for (const colour of ["red", "green", "yellow", "cyan"]) {
-      const btn = page.locator(`button[aria-label='${colour} Fastext key']`);
+    // All Fastext buttons are icon-only; their words are in aria-label and title (REQ-SHOW-014).
+    const fastext: Array<[string, string]> = [
+      ["red", "Red key"],
+      ["green", "Green key"],
+      ["yellow", "Yellow key"],
+      ["cyan", "Cyan key"],
+    ];
+    for (const [colour, label] of fastext) {
+      const btn = page.locator(`button[data-key='${colour}'][aria-label='${label}']`);
       await expect(btn).toBeAttached();
     }
 

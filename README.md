@@ -8,6 +8,14 @@ I dial 100 to check on my agents: in a replay of one real company day, Atlas tur
 
 The [demo video on Devpost](https://devpost.com/) shows an approval being invalidated after an agent changes the payment amount.
 
+## Atlas Live
+
+Dial `400`: Atlas, the AI that runs the company of agents, hosts a live show of the real company — anonymised. A private anonymiser on the host writes one JSON line per agent event to the file named by `LIVE_EVENTS_FILE` (`{"v":1,"id","agent":"Agent N","kind","phase","urgency","at"}` — seven fields, times rounded to 15 minutes and delayed one hour). The stand re-validates every line against that whitelist, drops anything else and counts it, and never prints text from the file: every phrase comes from fixed templates. New lines arrive by `fs.watch` and are pushed to the TV over Server-Sent Events.
+
+- `400` Atlas on air: her mosaic portrait, a comment chosen by situation, the live board and the interruption budget (`6/6`).
+- `401` decisions waiting by deadline · `402` today in numbers · `403` how the owner stays private (with the rejected-lines counter).
+- Without the file the pages say OFF AIR and point to the `300` replay. Spec: `.kiro/specs/live-show`.
+
 ## Why teletext
 
 When every agent can reach for your phone, it is hard to tell which messages need a decision. Teletext offers a calm, pull-based alternative: agents publish pages, and you check them when you have a moment. Duplicate events merge, decisions queue by deadline, and an explicit urgency policy allows one interruption per window, with the reason shown. Nothing is silently dropped.
@@ -30,7 +38,7 @@ The MCP server provides `publish_page`, `request_decision` and `read_decision`. 
 
 ## Built with Kiro
 
-The `/.kiro` directory contains six specs—attention-budget, mcp-contract, sandbox, seal, teletext-format and tv-ui—each with requirements, design and tasks. It also includes steering files and hooks: hooks check page contracts on save, run property tests when the encoder changes, and publish build progress to page `150`. See [`docs/kiro-journal.md`](docs/kiro-journal.md) for mistakes caught during development, including a replay bug that collapsed 60 pings into one page.
+The `/.kiro` directory contains seven specs—attention-budget, live-show, mcp-contract, sandbox, seal, teletext-format and tv-ui—each with requirements, design and tasks. It also includes steering files and hooks: hooks check page contracts on save, run property tests when the encoder changes, and publish build progress to page `150`. See [`docs/kiro-journal.md`](docs/kiro-journal.md) for mistakes caught during development, including a replay bug that collapsed 60 pings into one page.
 
 ## Run locally
 
@@ -48,6 +56,6 @@ pnpm -C apps/mcp start   # page/seal API and the MCP server at /mcp
 
 ## Tests
 
-The project has about 490 tests, including property-based tests with fast-check. Generated inputs exercise the encoder, check that encoding and parsing recover the original page, and verify that changing a signed action field invalidates the seal.
+The project has about 800 tests, including property-based tests with fast-check. Generated inputs exercise the encoder, check that encoding and parsing recover the original page, and verify that changing a signed action field invalidates the seal.
 
 ## License: MIT

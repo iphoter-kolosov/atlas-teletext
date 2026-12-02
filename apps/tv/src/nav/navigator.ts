@@ -6,15 +6,18 @@
  * decision, the four colour keys post the decision's actionId with the chosen
  * colour (not the page number) and the TV overlays the result line without a
  * reload. On an ordinary page the colour keys navigate via Fastext as before.
+ *
+ * Live refresh (REQ-SHOW-011): PAGE_REFRESHED replaces the pages of the page that is on
+ * screen without touching rotation, HOLD, the dial buffer or the decision state.
  */
 import { formatPageAddress } from "@atlas/teletext";
 import { type DecisionMeta, fetchDecisionMeta } from "../api/decision-api.js";
 import type { FastextKeyName } from "../api/keys-api.js";
 import { PageNotFoundError, fetchPage } from "../api/page-api.js";
 import type { TvStateBus } from "../state/tv-state.js";
+import { pressDecision } from "./decision-flow.js";
 import { dialDigit, dialReset } from "./dial.js";
 import type { DialState } from "./dial.js";
-import { pressDecision } from "./decision-flow.js";
 
 /** Fastext slot index → colour name (red 0, green 1, yellow 2, cyan 3). */
 const KEY_COLOUR: Record<0 | 1 | 2 | 3, FastextKeyName> = {
@@ -114,6 +117,18 @@ export class Navigator {
           this._bus.emit({ type: "SUBPAGE_TICK" });
         }, cycleMs);
       }
+    });
+
+    // Wire PAGE_REFRESHED — live refresh of the page on screen (REQ-SHOW-011).
+    this._bus.on("PAGE_REFRESHED", (e) => {
+      const state = this._bus.state;
+      // The user moved on while the fetch was running: drop the late answer.
+      if (e.num !== state.currentPageNum) return;
+      if (e.pages.length === 0) return;
+      state.subpages = e.pages;
+      // Keep the subpage on screen when it still exists, otherwise the last one.
+      state.currentSubpageIndex = Math.min(state.currentSubpageIndex, e.pages.length - 1);
+      state.currentPage = e.pages[state.currentSubpageIndex] ?? null;
     });
 
     // Wire DECISION_META — store the decision carried by the current page.

@@ -12,6 +12,19 @@ const ALL_KEYS: I18nKey[] = [
   "remote.index",
   "remote.hold",
   "remote.reveal",
+  "key.red",
+  "key.green",
+  "key.yellow",
+  "key.cyan",
+  "key.index",
+  "key.reveal",
+  "key.hold",
+  "key.digit",
+  "lang.ru",
+  "lang.en",
+  "lang.hu",
+  "live.on",
+  "live.off",
   "help.title",
   "help.body",
   "page.searching",
@@ -29,6 +42,20 @@ const BUTTON_KEYS: I18nKey[] = [
   "remote.index",
   "remote.hold",
   "remote.reveal",
+];
+
+// Show mode (REQ-SHOW-014, REQ-SHOW-010): the labels of the icon keys and of the lamp.
+const SHOW_KEYS: I18nKey[] = [
+  "key.red",
+  "key.green",
+  "key.yellow",
+  "key.cyan",
+  "key.index",
+  "key.reveal",
+  "key.hold",
+  "key.digit",
+  "live.on",
+  "live.off",
 ];
 
 describe("i18n string table", () => {
@@ -63,5 +90,40 @@ describe("i18n string table", () => {
     // @ts-expect-error — testing runtime fallback
     const result = t("remote.red", "fr");
     expect(typeof result).toBe("string");
+  });
+});
+
+describe("show mode labels (REQ-SHOW-010, REQ-SHOW-014)", () => {
+  it("every show label exists, is non-empty and has no leading or trailing space in EN, RU and HU", () => {
+    for (const lang of ALL_LANGS) {
+      for (const key of SHOW_KEYS) {
+        const label = t(key, lang);
+        expect(label.length).toBeGreaterThan(0);
+        expect(label).toBe(label.trim());
+      }
+    }
+  });
+
+  it("the three languages differ for every show label except the language names", () => {
+    for (const key of SHOW_KEYS) {
+      const set = new Set(ALL_LANGS.map((l) => t(key, l)));
+      expect(set.size).toBe(3);
+    }
+  });
+
+  it("the digit word and the lamp states are the expected ones", () => {
+    expect(t("key.digit", "en")).toBe("Digit");
+    expect(t("live.on", "en")).toBe("On air");
+    expect(t("live.off", "en")).toBe("Off air");
+    expect(t("live.on", "ru")).toBe("В эфире");
+    expect(t("live.on", "hu")).toBe("Adásban");
+  });
+
+  it("the language names are the same in every interface language", () => {
+    for (const lang of ALL_LANGS) {
+      expect(t("lang.ru", lang)).toBe("Русский");
+      expect(t("lang.en", lang)).toBe("English");
+      expect(t("lang.hu", lang)).toBe("Magyar");
+    }
   });
 });

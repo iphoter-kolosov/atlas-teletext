@@ -56,6 +56,8 @@ THE SYSTEM SHALL scale the canvas to the largest integer multiple of the native 
 that fits the available viewport area; if no integer multiple fits (very small viewport)
 it SHALL use the largest non-integer scale that fits, with CSS `image-rendering: pixelated`
 (no blur).
+*(Show mode, REQ-SHOW-002/003, refines this rule for the normal view: the available area is the viewport minus
+the remote and the bezel.)*
 
 ### REQ-SCR-009
 THE SYSTEM SHALL maintain a hidden DOM mirror element that contains the result of
@@ -137,6 +139,7 @@ coloured keys R, G, Y, C.
 WHEN the query does not contain `film=1` (absent, `film=0`, any other value)
 THE SYSTEM SHALL behave exactly as before: integer scale per REQ-SCR-008, remote visible,
 default cursor.
+*(Show mode, 2026-12-02: "as before" now means the show layout of REQ-SHOW-001…006.)*
 
 ### REQ-FILM-005
 WHILE film mode is on
@@ -279,6 +282,7 @@ with the screen sitting above it; the combined layout SHALL scroll as a single c
 WHEN on a desktop viewport (width > 480 px)
 THE SYSTEM SHALL display the screen and remote side by side or stacked; the remote
 SHALL NOT overlap the screen.
+*(Superseded 2026-12-02 by REQ-SHOW-001: the remote is below the screen at all widths.)*
 
 ### REQ-REMOTE-005
 Every on-screen remote button SHALL have an `aria-label` describing its action.
@@ -309,6 +313,8 @@ and Russian (RU).
 ### REQ-I18N-002
 THE SYSTEM SHALL display the current language's labels on all remote buttons
 and the help overlay.
+*(Show mode, 2026-12-02: remote keys are icons and colours; their labels are the `aria-label` and `title`
+(REQ-SHOW-014).)*
 
 ### REQ-I18N-003
 THE SYSTEM SHALL display language-switcher buttons in fixed order RU · EN · HU;
@@ -385,3 +391,147 @@ events. Without the flag the remote is visible, the size follows REQ-SCR-008, an
 ### REQ-TEST-008 (T-FILM-02)
 See REQ-FILM-006: first and last rows fully inside the screen box, and the box fully inside the window, in film mode
 at 1920 × 1080 and 1366 × 768; plus a jsdom check of REQ-FILM-005 (fixed position, re-layout on resize).
+
+---
+
+## REQ-SHOW: Show mode — "Atlas Live" (added 2026-12-02)
+
+The TV is the hero of a live show. Server contract (spec `live-show`, `apps/mcp`):
+`GET /api/live` → `{ onAir, accepted, rejected, version }` (404 or network error = off air);
+`GET /api/live/stream` → Server-Sent Events, each `data:` is the same JSON, pushed on every change.
+Pages 400 (host page, "ATLAS LIVE · ON AIR"), 401 decisions waiting, 402 today in numbers, 403 privacy
+come from `/api/pages/:num` as before.
+
+Supersession: REQ-SHOW-001…003 replace the "side by side" option of REQ-REMOTE-004 and the width rule of
+REQ-SCR-008 for the normal (non-film) view. REQ-SHOW-013…015 replace the word labels of REQ-I18N-002 on the
+remote with icons and colours; the label text now lives in `aria-label` and `title`. Film mode is untouched.
+
+### REQ-SHOW-001 (layout)
+THE SYSTEM SHALL, in the normal (non-film) view at every viewport width, show the TV set (bezel + screen)
+centred horizontally, and the remote as a physical object BELOW the set, centred horizontally and compact.
+The top edge of the remote SHALL be below the bottom edge of the set.
+
+### REQ-SHOW-002 (scale, whole pixels)
+THE SYSTEM SHALL compute the screen size with the pure function `showLayout(vw, vh, remoteH)` →
+`{ scale, cssW, cssH }`.
+WHEN at least scale 1 fits
+THE SYSTEM SHALL use the largest integer `scale` k ≥ 1 such that `cssH = 500·k` fits in `vh − remoteH − 2·bezel`
+and `cssW = round(500·k·4/3)` fits in `vw − 2·bezel` (the canvas is 480 × 500; the display is 4:3 as before;
+`remoteH` includes the gap and the chin under the glass).
+
+### REQ-SHOW-003 (phones: fit to width)
+WHEN even scale 1 does not fit
+THE SYSTEM SHALL use the largest fractional `scale` that fits both the width and the height
+(`min(availW / 666.67, availH / 500)`, never below 0.25), with `cssW` never larger than `vw`.
+On a 390 × 844 phone the width is the limit: the screen spans the full width at the top and the remote sits below it.
+
+### REQ-SHOW-004 (no scrollbars, no cut text)
+THE SYSTEM SHALL NOT produce horizontal scroll (`scrollWidth ≤ clientWidth`) at any width,
+SHALL NOT show scrollbars (`scrollbar-width: none`, `::-webkit-scrollbar { display: none }`; the page may still
+scroll vertically when the viewport is shorter than the content),
+SHALL NOT use `text-overflow: ellipsis` anywhere, and SHALL wrap words instead of cutting them.
+
+### REQ-SHOW-005 (CRT look)
+THE SYSTEM SHALL draw around the screen a rounded dark bezel, a subtle scanline overlay
+(`repeating-linear-gradient`, low opacity), a soft glow (`box-shadow` / inset shadow) and a gentle barrel
+illusion (`border-radius` on the glass plus a radial vignette).
+The canvas SHALL stay crisp: `image-rendering: pixelated`, no CSS `transform` on the canvas.
+
+### REQ-SHOW-006 (reduced motion)
+WHEN `prefers-reduced-motion: reduce` is set
+THE SYSTEM SHALL NOT animate anything in show mode (no flicker, no lamp pulse) and SHALL turn the scanlines off.
+
+### REQ-SHOW-007 (film mode unchanged)
+WHEN the query contains `film=1`
+THE SYSTEM SHALL show no bezel, no scanlines, no lamp and no remote; sizing and placement stay as REQ-FILM-001…006.
+
+### REQ-SHOW-008 (ON AIR lamp)
+THE SYSTEM SHALL show on the bezel a small round lamp with the label `ON AIR`.
+WHILE the last known live status has `onAir = true`
+THE SYSTEM SHALL light the lamp (red, glowing, slow pulse);
+OTHERWISE it SHALL be dark grey.
+
+### REQ-SHOW-009 (lamp from SSE, no polling)
+THE SYSTEM SHALL set the lamp from one `GET /api/live` at load and then from the `EventSource` on
+`/api/live/stream`; it SHALL NOT poll.
+WHEN a stream message carries `onAir` THE SYSTEM SHALL set the lamp to it.
+WHEN the stream reports an error THE SYSTEM SHALL turn the lamp off (the state is unknown) until the next message.
+A message that is not valid JSON of the contract shape SHALL be ignored and reported through `console.warn`
+with a reason.
+
+### REQ-SHOW-010 (lamp accessibility)
+THE lamp SHALL have `role="status"` and an `aria-label` from i18n ("On air" / "Off air" in EN, RU, HU) that
+follows the lamp state and the interface language.
+
+### REQ-SHOW-011 (live refresh)
+WHEN a stream message carries a `version` different from the last seen one
+AND the displayed page number is 100 or 400–403
+THE SYSTEM SHALL fetch that page again and repaint it WITHOUT the channel-change effect
+(no noise, no flicker; the subpage index is kept when it still exists).
+WHEN the displayed page is any other page THE SYSTEM SHALL do nothing.
+A response that arrives after the user has moved to another page SHALL be dropped.
+
+### REQ-SHOW-012 (default page)
+WHEN the TV loads
+THE SYSTEM SHALL decide the first page before the first `PAGE_REQUESTED`: 400 when `GET /api/live` says
+`onAir = true`, otherwise 100.
+WHEN the request takes longer than 800 ms, answers 404 / any non-200 status, returns an invalid body, or fails
+THE SYSTEM SHALL load 100.
+WHEN the user has already requested a page during that wait THE SYSTEM SHALL NOT overwrite it.
+
+### REQ-SHOW-013 (compact remote)
+THE SYSTEM SHALL render the remote as a small rounded dark body containing: digit keys 1–9 and 0
+(one row on wide screens; a 3 × 4 keypad with 0 centred when the width is ≤ 480 px);
+four round Fastext keys in red, green, yellow and cyan with no text;
+and icon keys INDEX (house), REVEAL (`?`) and HOLD (pause bars), drawn as inline SVG or ASCII
+(no font-dependent symbols).
+
+### REQ-SHOW-014 (key labels)
+EVERY remote key SHALL have an `aria-label` and a `title` taken from i18n in EN, RU and HU.
+The digit label is the word for "Digit" followed by the digit (EN: `Digit 1`).
+
+### REQ-SHOW-015 (language switcher)
+THE language switcher SHALL stay on the remote, small, with the rule of REQ-I18N-003 unchanged:
+the current language is NOT a button; the other two are buttons in the fixed order RU · EN · HU minus the
+current one, labelled `RU`, `EN`, `HU`.
+
+### REQ-SHOW-016 (keyboard unchanged)
+THE keyboard bindings of REQ-REMOTE-002 (digits, R/G/Y/C, I, ?, H) SHALL work exactly as before.
+
+### REQ-SHOW-017 (viewports)
+At 1536 × 735 the whole set and the remote SHALL be visible without scrolling.
+At 390 × 844 the screen SHALL span the full width at the top and the remote SHALL be below it, with everything
+visible or the page scrolling vertically only.
+
+### REQ-SHOW-018 (fixture)
+THE SYSTEM SHALL ship `apps/tv/fixtures/400.tti` (header row, title "ATLAS LIVE", "OFF AIR - SEE 300") so that
+a preview build without a server can dial 400.
+
+### REQ-SHOW-019 (tests)
+vitest: layout math (whole-pixel scale when ≥ 1 fits, fit-to-width below, never wider than `vw`);
+default-page choice with a fake `fetch` and fake timers; the live-refresh rule (only 100 and 400–403, no
+channel effect); lamp state from a fake `EventSource`; i18n labels in EN/RU/HU; the language switcher order.
+Playwright `e2e/show.test.ts` at 1536 × 735 and 390 × 844: no horizontal scroll, no `text-overflow: ellipsis`,
+remote below screen, 101 by keyboard and by clicks, red Fastext key, screenshots
+`e2e/screenshots/show-<viewport>-<page>.png`.
+
+### REQ-SHOW-020 (base URL)
+THE Playwright config SHALL read `ATLAS_BASE_URL`; WHEN set it starts no web server and uses that URL, and the
+show tests additionally assert that the lamp is lit and that page 400 is the default page.
+Without it the config keeps the `vite preview` setup with fixtures (off air → 100).
+
+### REQ-SHOW-024 (decision keys on the remote)
+WHEN the displayed page carries a pending decision, THE SYSTEM SHALL enable the on-screen red, green and yellow
+keys even if the page has no Fastext link for them, so a mouse or touch user can answer the decision exactly like
+a keyboard user. Cyan stays tied to its link. (Found by the architect on the live stand 2026-12-02: the red key on
+page 101 was disabled because FL had no red link.)
+
+### REQ-SHOW-025 (desktop remote strip)
+WHILE the viewport is wider than 480 px, THE SYSTEM SHALL lay the remote out as one compact strip under the set
+(colour keys · digits · icon keys · languages, the channel line below in small type), so the screen gets the height.
+
+### REQ-SHOW-026 (whole-pixel rows) — replaces the "integer multiple of 480 × 500" rule of REQ-SHOW-002
+THE SYSTEM SHALL size the glass as 25 rows of `cellH` whole CSS pixels, `cellH` the largest whole number for which
+25·cellH fits the available height and round(25·cellH·4/3) fits the available width; every teletext row then owns
+exactly `cellH` screen rows. Integer multiples of the canvas (cellH 20, 40, …) are a special case. Only below
+MIN_CELL_H (6 px) is the scale fractional. At 1536 × 735 the glass is 800 × 600; at 390 × 844 it is 367 × 275.
