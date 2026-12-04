@@ -506,7 +506,7 @@ html.has-side-help .side-help {
   border-radius: 14px;
   background: rgba(10, 14, 16, 0.88);
   color: #cfd8dc;
-  font: 14px/1.5 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font: clamp(12px, 0.75vw + 2px, 14px)/1.45 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   box-sizing: border-box;
 }
 html.has-side-help .side-help--left {

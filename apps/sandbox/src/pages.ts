@@ -19,8 +19,8 @@ import type { RealWeek, ReplayScript } from "./script.js";
 
 const WIDTH = 40;
 const LAST_ROW = 23;
-/** All six sextants lit: a full block in a mosaic run. */
-const SOLID_MOSAIC = 0x7f;
+/** Top and middle sextants lit (0x20 | 0x0F): a bar cell with a gap under it, so rows stay apart. */
+const BAR_MOSAIC = 0x2f;
 
 /** Throw on a builder error — the wrappers guarantee valid writes, so any error is a bug. */
 function must<T>(
@@ -147,7 +147,7 @@ export function buildDayPage(script: ReplayScript): TeletextPage {
     line(builder, row, "yellow", `${hh}-${ee} ${nn} `);
     if (barCells > 0) {
       must(builder.mosaicColour("yellow"));
-      for (let i = 0; i < barCells; i++) must(builder.mosaic(SOLID_MOSAIC));
+      for (let i = 0; i < barCells; i++) must(builder.mosaic(BAR_MOSAIC));
     }
     row += 1;
   }
