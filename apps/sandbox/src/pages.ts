@@ -19,6 +19,8 @@ import type { RealWeek, ReplayScript } from "./script.js";
 
 const WIDTH = 40;
 const LAST_ROW = 23;
+/** All six sextants lit: a full block in a mosaic run. */
+const SOLID_MOSAIC = 0x7f;
 
 /** Throw on a builder error — the wrappers guarantee valid writes, so any error is a bug. */
 function must<T>(
@@ -128,8 +130,10 @@ export function buildDayPage(script: ReplayScript): TeletextPage {
 
   const groups = eventsPerTwoHourGroup(script);
   const maxCount = Math.max(1, ...groups);
-  // Bar budget: "HH-HH nn " is 9 cells; leave the rest for the bar within 39.
-  const barMax = WIDTH - 1 - 9;
+  // Row layout: alpha colour (1) + "HH-HH nn " (9) + mosaic colour (1) + bar. In alpha
+  // mode "#" is the UK G0 pound sign, so the bar must be drawn as solid mosaics instead.
+  const LABEL_CELLS = 9;
+  const barMax = WIDTH - 1 - LABEL_CELLS - 1;
 
   let row = 4;
   for (let g = 0; g < GROUP_COUNT && row <= LAST_ROW; g++) {
@@ -139,8 +143,12 @@ export function buildDayPage(script: ReplayScript): TeletextPage {
     const hh = startHour.toString().padStart(2, "0");
     const ee = endHour.toString().padStart(2, "0");
     const nn = count.toString().padStart(2, " ");
-    const bar = count === 0 ? "" : "#".repeat(Math.max(1, Math.round((count / maxCount) * barMax)));
-    line(builder, row, "yellow", `${hh}-${ee} ${nn} ${bar}`);
+    const barCells = count === 0 ? 0 : Math.max(1, Math.round((count / maxCount) * barMax));
+    line(builder, row, "yellow", `${hh}-${ee} ${nn} `);
+    if (barCells > 0) {
+      must(builder.mosaicColour("yellow"));
+      for (let i = 0; i < barCells; i++) must(builder.mosaic(SOLID_MOSAIC));
+    }
     row += 1;
   }
 

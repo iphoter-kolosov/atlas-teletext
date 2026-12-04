@@ -86,6 +86,20 @@ describe("buildDayPage (300)", () => {
   });
 });
 
+describe("buildDayPage (300) bars", () => {
+  it("draws bars as solid mosaics, never '#' (the UK pound sign in alpha mode)", () => {
+    const page = buildDayPage(script);
+    let solid = 0;
+    for (let r = 4; r < page.rows.length; r++) {
+      const cells = page.rows[r]?.cells ?? [];
+      expect(cells.length).toBeLessThanOrEqual(40);
+      expect(cells.includes(0x23)).toBe(false);
+      solid += cells.filter((c) => c === 0x7f).length;
+    }
+    expect(solid).toBeGreaterThan(0);
+  });
+});
+
 describe("buildBeforeAfterPage (301)", () => {
   it("is page 301, passes contract, shows before and after", () => {
     const page = buildBeforeAfterPage(10, 3, 7);
