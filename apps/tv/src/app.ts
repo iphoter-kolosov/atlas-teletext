@@ -26,6 +26,7 @@
 import { computeScreenModel } from "@atlas/teletext";
 import { fetchPage } from "./api/page-api.js";
 import { filmScreenSize } from "./film.js";
+import { createSideHelp } from "./help/side-help.js";
 import { LiveFeed, browserSource } from "./live/feed.js";
 import { Lamp } from "./live/lamp.js";
 import { defaultPageFor, probeLive } from "./live/live.js";
@@ -47,6 +48,10 @@ export interface AppOptions {
 }
 
 /** Bus events that only a user action produces: dial, colour keys, index, reveal, hold. */
+/** Help panels need at least this much width each, and a window at least this wide. */
+const SIDE_HELP_MIN_WIDTH = 250;
+const SIDE_HELP_MIN_VIEWPORT = 1100;
+
 const USER_INPUT_EVENTS: ReadonlySet<string> = new Set([
   "DIGIT_ENTERED",
   "PAGE_REQUESTED",
@@ -164,6 +169,14 @@ export class App {
     wrapper.appendChild(remoteContainer);
     this._container.appendChild(wrapper);
 
+
+    // Side help (show mode only): what to dial and what the page on screen means, in the interface language.
+    const help = film ? null : createSideHelp();
+    if (help) {
+      this._container.append(help.left, help.right);
+      help.update(state.currentPageNum, state.lang);
+    }
+
     // ---- Mount renderer and size the screen ----
     // Called at start and on every window resize (REQ-FILM-005, REQ-SHOW-002).
     const layout = (): void => {
@@ -175,11 +188,18 @@ export class App {
       } else {
         // Show mode: the remote's measured height, the gap and the chin are taken off the height.
         const bezel = showBezel(vw);
-        const size = showLayout(vw, vh, remoteContainer.offsetHeight + SHOW_GAP + SHOW_CHIN, bezel);
+        // On a wide window keep room for the two help panels; on a narrow one the TV keeps the full width.
+        const withHelp = help !== null && vw >= SIDE_HELP_MIN_VIEWPORT;
+        const tvAreaW = withHelp ? vw - 2 * SIDE_HELP_MIN_WIDTH : vw;
+        const size = showLayout(tvAreaW, vh, remoteContainer.offsetHeight + SHOW_GAP + SHOW_CHIN, bezel);
         wrapper.style.setProperty("--bezel", `${bezel}px`);
         wrapper.style.setProperty("--chin", `${SHOW_CHIN}px`);
         wrapper.style.setProperty("--gap", `${SHOW_GAP}px`);
         this._renderer.mount(canvas, vw, vh, { size });
+        // Side panels take the free width beside the set; too narrow and CSS hides them.
+        const setWidth = size.cssW + 2 * bezel;
+        document.documentElement.style.setProperty("--side-w", `${Math.floor((vw - setWidth) / 2)}px`);
+        document.documentElement.classList.toggle("has-side-help", withHelp);
       }
 
       // FX canvas must match main canvas CSS dimensions
@@ -250,6 +270,7 @@ export class App {
 
     bus.on("PAGE_LOADED", () => {
       playChannelChange(fxCanvas, repaint, prefersReducedMotion());
+      help?.update(state.currentPageNum, state.lang);
     });
 
     // Live refresh: repaint at once, no channel-change effect (REQ-SHOW-011).
@@ -272,6 +293,8 @@ export class App {
       state.lang = e.lang;
       remote.updateLang(e.lang);
       lamp.setLang(e.lang);
+      help?.update(state.currentPageNum, e.lang);
+      document.documentElement.lang = e.lang;
     });
 
     bus.on("PAGE_NOT_FOUND", (_e) => {

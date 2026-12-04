@@ -32,6 +32,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { buildSandboxPages } from "@atlas/sandbox";
 import { type Config, defaultConfig } from "./config.js";
 import {
   type CallContext,
@@ -75,7 +76,12 @@ function channelFromQuery(url: URL): string | undefined {
 export function seedOnce(engine: Engine): void {
   const now = Date.now();
   const show = engine.channels.showcase(now);
-  if (engine.store.countPages(show.id) > 0) return;
+  if (engine.store.countPages(show.id) > 0) {
+    // Sandbox pages 300-302 are pure functions of the fixtures, so rebuild them on every boot:
+    // a fix to their layout must reach a database seeded by an older build.
+    seedPages(engine, buildSandboxPages(), now);
+    return;
+  }
   const { pages, action, seal, pageNum } = demoSeedPages(
     now,
     engine.config.demoKey,

@@ -483,3 +483,83 @@ button:focus-visible {
 
   /* The fx.ts module checks this via matchMedia at runtime and skips the effect. */
 }
+
+/* === Side help (show mode): "How to use" left, "This page" right ===
+ * Shown only when app.ts reserved room for it (html.has-side-help); hidden on narrow windows and in film mode. */
+.side-help {
+  display: none;
+}
+html.has-side-help .side-help {
+  display: block;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+  height: fit-content;
+  width: calc(var(--side-w, 280px) - 48px);
+  max-width: 360px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 20px 22px;
+  border: 1px solid rgba(58, 214, 196, 0.22);
+  border-radius: 14px;
+  background: rgba(10, 14, 16, 0.88);
+  color: #cfd8dc;
+  font: 14px/1.5 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  box-sizing: border-box;
+}
+html.has-side-help .side-help--left {
+  left: max(16px, calc(var(--side-w, 280px) - 24px - min(360px, calc(var(--side-w, 280px) - 48px))));
+}
+html.has-side-help .side-help--right {
+  right: max(16px, calc(var(--side-w, 280px) - 24px - min(360px, calc(var(--side-w, 280px) - 48px))));
+}
+.side-help__title {
+  margin: 0 0 10px;
+  font-size: 17px;
+  color: #3ad6c4;
+  letter-spacing: 0.02em;
+}
+.side-help__kicker {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: #e6c619;
+  margin-bottom: 4px;
+}
+.side-help__intro,
+.side-help__body {
+  margin: 0 0 12px;
+}
+.side-help__steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+.side-help__steps li {
+  margin-bottom: 6px;
+}
+.side-help__channel {
+  margin: 0 0 10px;
+  color: #ffffff;
+}
+.side-help__note {
+  margin: 0;
+  font-size: 12px;
+  color: #8a9a9f;
+}
+.side-help__try {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--key-red);
+  background: rgba(224, 38, 43, 0.08);
+  border-radius: 6px;
+}
+.side-help__try p {
+  margin: 4px 0 0;
+  color: #ffffff;
+}
+.side-help__try-label {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--key-red);
+}

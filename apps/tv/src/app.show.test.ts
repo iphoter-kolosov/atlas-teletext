@@ -203,7 +203,27 @@ describe("layout (REQ-SHOW-001…003, 005, 007)", () => {
     expect(el("#tv-screen").style.height).toBe("550px");
     setViewport(1920, 1400);
     window.dispatchEvent(new Event("resize"));
-    expect(el("#tv-screen").style.height).toBe("1200px");
+    // 1920 wide leaves room for the two help panels (2 × 250 px), so the width now limits the screen.
+    expect(el("#tv-screen").style.height).toBe("1025px");
+    expect(document.documentElement.classList.contains("has-side-help")).toBe(true);
+    expect(el(".side-help--left").textContent).toContain("How to use");
+  });
+
+  it("side help follows the language and the page", () => {
+    stubNetwork({ live: "404" });
+    setViewport(1920, 1080);
+    const started = startApp();
+    app = started.app;
+    app.bus.emit({ type: "LANG_CHANGED", lang: "ru" });
+    expect(el(".side-help--left").textContent).toContain("Как пользоваться");
+    expect(el(".side-help--right").textContent).toContain("ЭТА СТРАНИЦА");
+  });
+
+  it("film mode has no side help", () => {
+    stubNetwork({ live: "404" });
+    setViewport(1920, 1080);
+    app = startApp(true).app;
+    expect(document.querySelector(".side-help")).toBeNull();
   });
 
   it("film mode: no bezel, no lamp, no remote, fixed placement as before", () => {
